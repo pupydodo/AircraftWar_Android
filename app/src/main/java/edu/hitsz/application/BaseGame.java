@@ -1,5 +1,6 @@
 package edu.hitsz.application;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -23,8 +24,10 @@ import edu.hitsz.aircraftwar.R;
 import edu.hitsz.basic.AbstractFlyingObject;
 
 /**
- * Owns the SurfaceView loop. Only the render thread moves the game objects or draws them.
+ * Owns the SurfaceView loop. MainActivity constructs the view with the session settings.
+ * Only the render thread moves the game objects or draws them.
  */
+@SuppressLint("ViewConstructor")
 public final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runnable {
     private static final int SURROUND_COLOR = 0xff08111f;
     private static final int NO_POINTER = -1;

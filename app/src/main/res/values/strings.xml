@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">飞机大战</string>
+    <string name="select_difficulty">选择难度</string>
+    <string name="game_audio">游戏声音</string>
+    <string name="start_game">开始游戏</string>
+    <string name="leaderboard">得分排行榜</string>
+    <string name="leaderboard_mode">%1$s模式排行榜</string>
+    <string name="game_over">游戏结束</string>
+    <string name="result_score">%1$s模式 · 得分 %2$d</string>
+    <string name="player_name">玩家姓名</string>
+    <string name="player_name_required">请输入玩家姓名</string>
+    <string name="save_score">保存本局成绩</string>
+    <string name="score_saved">成绩已保存</string>
+    <string name="replay">再玩一局</string>
+    <string name="main_menu">返回主菜单</string>
+    <string name="no_scores">暂无成绩</string>
+    <string name="score_row">第 %1$d 名 · %2$s</string>
+    <string name="score_row_detail">%1$d 分 · %2$s</string>
+    <string name="delete">删除</string>
+    <string name="delete_score_for">删除 %1$s 的成绩</string>
+    <string name="delete_score_prompt">删除 %1$s 的 %2$d 分记录？</string>
+    <string name="leaderboard_error">无法读取或保存成绩，请重试。</string>
+</resources>
