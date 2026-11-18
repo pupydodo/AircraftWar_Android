@@ -4,12 +4,14 @@ plugins {
 
 android {
     namespace = 'edu.hitsz.aircraftwar'
-    compileSdk = 35
+    compileSdk {
+        version = release(37)
+    }
 
     defaultConfig {
         applicationId = 'edu.hitsz.aircraftwar'
         minSdk = 30
-        targetSdk = 35
+        targetSdk = 37
         versionCode = 1
         versionName = '1.0'
     }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="game_play_area">游戏画面，拖动控制飞机</string>
+    <string name="game_hud_score">分数 %1$d</string>
+    <string name="game_hud_life">生命 %1$d</string>
+</resources>
