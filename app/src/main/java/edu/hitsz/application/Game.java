@@ -218,6 +218,7 @@ public abstract class Game {
             if (!bullet.notValid() && hero.crash(bullet)) {
                 hero.decreaseHp(bullet.getPower());
                 bullet.vanish();
+                soundListener.accept(Sound.HIT);
             }
         }
 
@@ -265,10 +266,11 @@ public abstract class Game {
             }
             prop.activate(hero);
             prop.vanish();
-            soundListener.accept(Sound.SUPPLY);
             if (prop instanceof BombProp) {
                 score += POINTS_PER_ENEMY * (enemiesBeforeBomb - countActiveEnemies());
                 soundListener.accept(Sound.BOMB);
+            } else {
+                soundListener.accept(Sound.SUPPLY);
             }
         }
     }

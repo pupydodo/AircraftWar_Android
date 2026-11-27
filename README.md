@@ -22,13 +22,5 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。连接已启用调试�
 
 - `Game` 每 40 ms 更新一次独立的游戏实例。保留敌机工厂、射击策略、道具观察者和难度模板。
 - `BaseGame` 使用独立绘制线程，将 512 × 768 的游戏坐标等比例缩放到可用区域，把触摸位置映射回游戏坐标。应用进入后台时暂停当前对局，回到前台继续。
-- `MainActivity` 负责菜单和结算；排行榜保存在应用私有 SQLite 数据库，可以按难度查询或删除记录。
-
-## 实验 2 的 AI 使用记录
-
-| 阶段 | AI 协助内容 |
-| --- | --- |
-| 工程骨架 | 阅读《实验 2》和 `SurfaceViewDemo`，搭建本地 Git 仓库及 Android Gradle 工程。 |
-| 资源迁移 | 复制关卡背景、飞机、子弹、道具和 WAV 音频，将资源名改成 Android 兼容格式。 |
-| 游戏循环 | 移植三档难度和核心规则，接入 SurfaceView，修复无子弹时漏判碰撞及离屏清理问题。 |
-| 交互与结算 | 接入触摸拖动、音频生命周期、结算和本地排行榜。 |
+- `MainActivity` 负责菜单，用显式 `Intent` 将难度和声音设置传给 `GameActivity`。`GameActivity` 负责游戏和结算，两处排行榜共用应用私有 SQLite 数据库。
+- `GameAudio` 使用 `MediaPlayer` 播放普通和 Boss 背景音乐，使用 `SoundPool` 播放命中、拾取道具和游戏结束等短音效。
