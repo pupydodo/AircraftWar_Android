@@ -111,13 +111,14 @@ public final class MainActivity extends AircraftWarActivity {
         content.addView(button(R.string.leaderboard, false, this::showScores), block(6));
     }
 
+    /** 打开独立的游戏页，并传入菜单选中的难度和音效设置。 */
     private void startGame() {
         startActivity(GameActivity.newIntent(this, difficulty, soundEnabled));
     }
 
     private void showScores() {
         scoresOpen = true;
-        LinearLayout content = openPage();
+        LinearLayout content = createPageContent();
         addHeading(content, R.string.leaderboard, 34);
         content.addView(button(R.string.main_menu, false, this::showMenu), block(12));
         addScoreList(content, difficulty, 20);

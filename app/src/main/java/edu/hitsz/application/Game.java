@@ -88,6 +88,7 @@ public abstract class Game {
         this.enemyShootCycle = enemyShootCycle;
     }
 
+    /** 推进一帧对局逻辑，处理移动、碰撞和道具，并更新分数与血量。 */
     public final void tick() {
         if (isGameOver()) {
             return;

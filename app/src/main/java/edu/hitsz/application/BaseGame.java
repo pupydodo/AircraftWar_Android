@@ -129,6 +129,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         }
     }
 
+    /** 在游戏页已恢复、SurfaceView 已取得有效尺寸时，尝试启动游戏线程。 */
     private void startRendering() {
         if (!resumed || released || finished || viewport == null || renderThread != null) {
             return;
@@ -157,6 +158,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         }
     }
 
+    /** 在游戏线程中逐帧处理输入、推进对局并绘制画面。英雄机阵亡时，将最终得分交给主线程上的结束回调。 */
     @Override
     public void run() {
         while (!Thread.currentThread().isInterrupted()) {
@@ -167,6 +169,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
                 appliedTouch = touch;
             }
 
+            // 先推进对局逻辑，让本帧绘制和阵亡判断都使用更新后的状态。
             game.tick();
             backgroundOffset = (backgroundOffset + 1) % Game.HEIGHT;
             drawFrame(viewport);
@@ -174,6 +177,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             if (game.isGameOver()) {
                 finished = true;
                 int finalScore = game.getScore();
+                // 把结束回调交给主线程执行，因为回调会更新结算界面。
                 ui.post(() -> {
                     if (!released) {
                         audio.gameOver();

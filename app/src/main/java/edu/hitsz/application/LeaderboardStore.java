@@ -36,6 +36,7 @@ final class LeaderboardStore extends SQLiteOpenHelper {
         getWritableDatabase().insertOrThrow(TABLE, null, values);
     }
 
+    /** 查询指定难度的成绩，按分数降序排列，同分时按记录 ID 升序排列。 */
     List<Entry> getScores(Difficulty difficulty) {
         List<Entry> scores = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(TABLE,

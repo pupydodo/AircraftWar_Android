@@ -7,22 +7,21 @@ import android.database.SQLException;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.text.DateFormat;
-import java.util.Date;
 import java.util.List;
 
 import edu.hitsz.aircraftwar.R;
@@ -37,7 +36,8 @@ abstract class AircraftWarActivity extends Activity {
 
     private FrameLayout root;
     private LeaderboardStore leaderboard;
-    private LinearLayout scoreRows;
+    private LeaderboardAdapter scoreAdapter;
+    private TextView scoreStatus;
     private Difficulty scoreDifficulty;
     private AlertDialog deleteDialog;
 
@@ -69,15 +69,33 @@ abstract class AircraftWarActivity extends Activity {
         super.onDestroy();
     }
 
+    /** 将页面内容作为榜单表头，供主菜单和结算页共用。 */
     final void addScoreList(LinearLayout content, Difficulty difficulty, int topMargin) {
         TextView heading = text(getString(R.string.leaderboard_mode, difficulty.getDisplayName()),
                 18, SECONDARY_TEXT, true);
         heading.setAccessibilityHeading(true);
         content.addView(heading, block(topMargin));
-        scoreRows = new LinearLayout(this);
-        scoreRows.setOrientation(LinearLayout.VERTICAL);
+        TextView status = text("", 16, SECONDARY_TEXT, false);
+        content.addView(status, block(8));
+
+        ListView list = new ListView(this);
+        list.setPadding(dp(24), 0, dp(24), dp(18));
+        list.setDivider(new ColorDrawable(Color.TRANSPARENT));
+        list.setDividerHeight(dp(6));
+
+
+        list.setItemsCanFocus(true);
+        // 让页面控件和成绩共用一次滚动，避免嵌套两个滚动容器。
+        list.addHeaderView(content, null, false);
+        LeaderboardAdapter adapter = new LeaderboardAdapter(this,
+                score -> confirmDelete(difficulty, score));
+        list.setAdapter(adapter);
+        present(list);
+        content.requestFocus();
+
+        scoreAdapter = adapter;
+        scoreStatus = status;
         scoreDifficulty = difficulty;
-        content.addView(scoreRows, block(8));
         refreshScores();
     }
 
@@ -91,54 +109,32 @@ abstract class AircraftWarActivity extends Activity {
         }
     }
 
+    /** 保存或删除后重新查询 SQLite，让排名和空列表提示跟随查询结果。 */
     final void refreshScores() {
-        scoreRows.removeAllViews();
         List<LeaderboardStore.Entry> scores;
         try {
             scores = leaderboard.getScores(scoreDifficulty);
         } catch (SQLException error) {
-            scoreRows.addView(text(getString(R.string.leaderboard_error), 16, SECONDARY_TEXT, false));
+            scoreAdapter.replaceScores(List.of());
+            scoreStatus.setText(R.string.leaderboard_error);
+            scoreStatus.setVisibility(View.VISIBLE);
             return;
         }
-        if (scores.isEmpty()) {
-            scoreRows.addView(text(getString(R.string.no_scores), 16, SECONDARY_TEXT, false));
-            return;
-        }
-        DateFormat dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
-        for (int index = 0; index < scores.size(); index++) {
-            addScoreRow(index + 1, scores.get(index), dates);
-        }
+        scoreAdapter.replaceScores(scores);
+        scoreStatus.setText(R.string.no_scores);
+        scoreStatus.setVisibility(scores.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    private void addScoreRow(int rank, LeaderboardStore.Entry score, DateFormat dates) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(4), dp(8), dp(4));
-        row.setBackground(panelBackground());
-
-        LinearLayout details = new LinearLayout(this);
-        details.setOrientation(LinearLayout.VERTICAL);
-        details.addView(text(getString(R.string.score_row, rank, score.player), 16, FOREGROUND, true));
-        details.addView(text(getString(R.string.score_row_detail, score.score,
-                dates.format(new Date(score.playedAt))), 14, SECONDARY_TEXT, false));
-        row.addView(details, new LinearLayout.LayoutParams(0, WRAP, 1));
-
-        Button delete = button(R.string.delete, false, () -> confirmDelete(score));
-        delete.setContentDescription(getString(R.string.delete_score_for, score.player));
-        row.addView(delete, new LinearLayout.LayoutParams(WRAP, WRAP));
-        scoreRows.addView(row, block(6));
-    }
-
-    private void confirmDelete(LeaderboardStore.Entry score) {
-        Difficulty difficulty = scoreDifficulty;
-        LinearLayout rows = scoreRows;
+    private void confirmDelete(Difficulty difficulty, LeaderboardStore.Entry score) {
+        LeaderboardAdapter adapter = scoreAdapter;
         AlertDialog confirmation = new AlertDialog.Builder(this)
                 .setMessage(getString(R.string.delete_score_prompt, score.player, score.score))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.delete, (dialog, button) -> {
                     try {
                         leaderboard.delete(difficulty, score.id);
-                        if (scoreRows == rows) {
+                        // 页面可能已切换，只刷新发起删除的榜单。
+                        if (scoreAdapter == adapter) {
                             refreshScores();
                         }
                     } catch (SQLException error) {
@@ -169,19 +165,26 @@ abstract class AircraftWarActivity extends Activity {
     final LinearLayout openPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout content = createPageContent();
         content.setPadding(dp(24), dp(24), dp(24), dp(24));
-        content.setFocusableInTouchMode(true);
         scroll.addView(content, new ScrollView.LayoutParams(MATCH, WRAP));
         present(scroll);
         content.requestFocus();
         return content;
     }
 
+    final LinearLayout createPageContent() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, dp(24), 0, dp(6));
+        content.setFocusableInTouchMode(true);
+        return content;
+    }
+
     final void present(View view) {
         dismissDeleteDialog();
-        scoreRows = null;
+        scoreAdapter = null;
+        scoreStatus = null;
         root.removeAllViews();
         root.addView(view, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
@@ -204,6 +207,12 @@ abstract class AircraftWarActivity extends Activity {
     }
 
     final Button button(int label, boolean primary, Runnable action) {
+        Button button = button(label, primary);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+
+    final Button button(int label, boolean primary) {
         Button button = new Button(this);
         button.setText(label);
         button.setTextSize(16);
@@ -212,7 +221,6 @@ abstract class AircraftWarActivity extends Activity {
                 new int[]{primary ? Color.rgb(10, 31, 42) : FOREGROUND, SECONDARY_TEXT}));
         button.setBackgroundTintList(new ColorStateList(new int[][]{{android.R.attr.state_enabled}, {}},
                 new int[]{primary ? ACCENT : PANEL, 0xFF142437}));
-        button.setOnClickListener(view -> action.run());
         return button;
     }
 
