@@ -106,6 +106,10 @@ public abstract class Game {
         removeInactiveObjects();
     }
 
+    void moveHeroBy(int deltaX, int deltaY) {
+        moveHero(hero.getLocationX() + deltaX, hero.getLocationY() + deltaY);
+    }
+
     public void moveHero(float x, float y) {
         if (isGameOver()) {
             return;

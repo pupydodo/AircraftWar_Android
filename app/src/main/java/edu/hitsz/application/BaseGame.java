@@ -15,9 +15,12 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.ViewConfiguration;
 
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.IntConsumer;
 
 import edu.hitsz.aircraftwar.R;
@@ -41,13 +44,18 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF backgroundBounds = new RectF();
+    private final Queue<DragDelta> pendingDrags = new ConcurrentLinkedQueue<>();
+    private final float touchSlopSquared;
 
     private volatile Viewport viewport;
-    private volatile TouchPosition pendingTouch;
     private volatile boolean finished;
-    private TouchPosition appliedTouch;
     private Thread renderThread;
     private int activePointer = NO_POINTER;
+    private float dragStartX;
+    private float dragStartY;
+    private int dragX;
+    private int dragY;
+    private boolean dragging;
     private boolean resumed;
     private boolean released;
     private int backgroundOffset;
@@ -59,6 +67,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         this.onGameOver = onGameOver;
         game = Game.create(difficulty);
         audio = new GameAudio(context, soundEnabled);
+        int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        touchSlopSquared = touchSlop * touchSlop;
         game.setSoundListener(sound -> ui.post(() -> {
             if (resumed && !released) {
                 audio.play(sound);
@@ -91,7 +101,6 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
 
     public void pause() {
         resumed = false;
-        activePointer = NO_POINTER;
         stopRendering();
         audio.setActive(false);
     }
@@ -115,6 +124,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (width > 0 && height > 0) {
+            activePointer = NO_POINTER;
             viewport = new Viewport(width, height);
             startRendering();
         }
@@ -140,6 +150,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     }
 
     private void stopRendering() {
+        activePointer = NO_POINTER;
+        pendingDrags.clear();
         if (renderThread == null) {
             return;
         }
@@ -163,10 +175,9 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     public void run() {
         while (!Thread.currentThread().isInterrupted()) {
             long frameStart = SystemClock.uptimeMillis();
-            TouchPosition touch = pendingTouch;
-            if (touch != null && touch != appliedTouch) {
-                game.moveHero(touch.x(), touch.y());
-                appliedTouch = touch;
+            DragDelta drag;
+            while ((drag = pendingDrags.poll()) != null) {
+                game.moveHeroBy(drag.x(), drag.y());
             }
 
             // 先推进对局逻辑，让本帧绘制和阵亡判断都使用更新后的状态。
@@ -257,33 +268,42 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         Viewport touchViewport = viewport;
-        if (touchViewport == null || finished) {
+        if (touchViewport == null || !resumed || finished) {
             return false;
         }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN -> {
                 activePointer = event.getPointerId(0);
-                moveToTouch(event, 0, touchViewport);
+                dragStartX = event.getX(0);
+                dragStartY = event.getY(0);
+                dragX = 0;
+                dragY = 0;
+                dragging = false;
             }
             case MotionEvent.ACTION_MOVE -> {
                 int index = event.findPointerIndex(activePointer);
                 if (index >= 0) {
-                    moveToTouch(event, index, touchViewport);
+                    updateDrag(event, index, touchViewport.scale);
                 }
             }
             case MotionEvent.ACTION_POINTER_UP -> {
                 int index = event.getActionIndex();
                 if (event.getPointerId(index) == activePointer) {
-                    moveToTouch(event, index, touchViewport);
+                    if (dragging) {
+                        updateDrag(event, index, touchViewport.scale);
+                    }
                     activePointer = NO_POINTER;
                 }
             }
             case MotionEvent.ACTION_UP -> {
                 if (activePointer == event.getPointerId(0)) {
-                    moveToTouch(event, 0, touchViewport);
+                    if (dragging) {
+                        updateDrag(event, 0, touchViewport.scale);
+                    } else {
+                        performClick();
+                    }
                 }
                 activePointer = NO_POINTER;
-                performClick();
             }
             case MotionEvent.ACTION_CANCEL -> activePointer = NO_POINTER;
             default -> { }
@@ -297,9 +317,22 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         return true;
     }
 
-    private void moveToTouch(MotionEvent event, int index, Viewport touchViewport) {
-        pendingTouch = new TouchPosition((event.getX(index) - touchViewport.left) / touchViewport.scale,
-                (event.getY(index) - touchViewport.top) / touchViewport.scale);
+    private void updateDrag(MotionEvent event, int index, float scale) {
+        float offsetX = event.getX(index) - dragStartX;
+        float offsetY = event.getY(index) - dragStartY;
+        if (!dragging && offsetX * offsetX + offsetY * offsetY <= touchSlopSquared) {
+            return;
+        }
+        dragging = true;
+
+        // 先把整段拖动转换成游戏坐标，再取增量，避免逐次取整丢失微小位移。
+        int nextX = Math.round(offsetX / scale);
+        int nextY = Math.round(offsetY / scale);
+        if (nextX != dragX || nextY != dragY) {
+            pendingDrags.add(new DragDelta(nextX - dragX, nextY - dragY));
+            dragX = nextX;
+            dragY = nextY;
+        }
     }
 
     private Bitmap decode(int resource) {
@@ -326,7 +359,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         };
     }
 
-    private record TouchPosition(float x, float y) { }
+    private record DragDelta(int x, int y) { }
 
     private static final class Viewport {
         private final float scale;

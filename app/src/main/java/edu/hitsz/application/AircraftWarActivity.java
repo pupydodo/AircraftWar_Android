@@ -176,11 +176,11 @@ abstract class AircraftWarActivity extends Activity {
     final LinearLayout createPageContent() {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+
         content.setPadding(0, dp(24), 0, dp(6));
         content.setFocusableInTouchMode(true);
         return content;
     }
-
     final void present(View view) {
         dismissDeleteDialog();
         scoreAdapter = null;
