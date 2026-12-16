@@ -35,6 +35,21 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。连接已启用调试�
 
 服务端仅监听本机。模拟器通过 `10.0.2.2` 访问电脑，Debug 版仅为该地址放行明文 HTTP。Release 版不显示测试按钮。当前配置用于模拟器联调，尚不支持局域网真机。参见[实验五通信协议](server/PROTOCOL.md)。
 
+## 实验五 · 在线排行榜服务端
+
+用上面的 Gradle 命令启动服务端后，SQLite 会在 `server/leaderboard.db` 自动建表。重启后沿用原数据。数据库文件不纳入 Git，自动化测试使用独立的内存数据库。
+
+在另一个 PowerShell 终端运行以下示例。第一条请求会在开发数据库中新增一条成绩，第二条查询简单难度的榜单。
+
+```powershell
+$url = 'http://127.0.0.1:18085/api/ranks'
+$json = @{ playerName = '小明'; difficulty = 'EASY'; score = 980; duration = 72 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri $url -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($json))
+Invoke-RestMethod -Uri "$($url)?difficulty=EASY"
+```
+
+服务器按得分降序返回同一难度的所有记录，同分时先提交的排在前面。当前 Android 界面仍只读写本地榜。
+
 ## 移植说明
 
 - `Game` 每 40 ms 更新一次独立的游戏实例。保留敌机工厂、射击策略、道具观察者和难度模板。

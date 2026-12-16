@@ -1,6 +1,6 @@
 # 飞机大战通信协议
 
-Android 客户端与独立 Java 服务端使用 UTF-8 JSON。以下仅连接检查已实现，排行榜和竞技消息为后续开发约定。
+Android 客户端与独立 Java 服务端使用 UTF-8 JSON。连接检查和排行榜服务端接口已实现，Android 在线榜界面及双人竞技尚未接入。
 
 ## 连接检查（Step 1）
 
@@ -12,20 +12,26 @@ Android 客户端与独立 Java 服务端使用 UTF-8 JSON。以下仅连接检�
 
 只有服务名和状态都匹配才显示成功。请求超时、无法连接、非成功响应或响应格式错误时提示重试。检查由用户手动发起，单机模式不依赖服务端。
 
-## 在线排行榜（计划 Step 2–3）
+## 在线排行榜（Step 2 服务端）
 
 | 请求 | 用途 |
 | --- | --- |
-| `POST /api/ranks` | 上传成绩，返回含服务端生成的 `id` 和 `createdAt` 的记录 |
-| `GET /api/ranks?difficulty=EASY` | 按难度查询，按得分降序返回记录数组，无记录时返回 `[]` |
+| `POST /api/ranks` | 每次提交新增一条记录，返回 HTTP 201 和含服务端生成的 `id`、`createdAt` 的记录 |
+| `GET /api/ranks?difficulty=EASY` | 返回 HTTP 200 和指定难度的成绩数组。得分高的在前，同分时按 `id` 升序，无记录时返回 `[]` |
 
-上传示例
+上传时使用 `Content-Type: application/json`，以下四个字段均为必填项。
 
 ```json
 {"playerName":"小明","difficulty":"EASY","score":980,"duration":72}
 ```
 
-难度沿用 Android 的 `EASY`、`NORMAL`、`HARD`。昵称不能为空，得分和时长为非负整数。`duration` 表示实际游戏秒数，和本地榜的结束时间戳分开记录。`createdAt` 为服务端接收成绩时的 Unix 毫秒时间戳。
+难度沿用 Android 的 `EASY`、`NORMAL`、`HARD`。昵称是去除首尾空白后非空的字符串，得分和时长为非负的 32 位整数。`duration` 表示实际游戏秒数，和本地榜的结束时间戳分开记录。缺少字段、类型错误、难度无效或查询时未指定难度会返回 HTTP 400。
+
+上传成功后返回如下格式的对象。查询时数组中的每条记录也使用此格式。`createdAt` 是服务器接收成绩时的 Unix 毫秒时间戳。
+
+```json
+{"id":1,"playerName":"小明","difficulty":"EASY","score":980,"duration":72,"createdAt":1797412563346}
+```
 
 ## 双人限时竞技（计划 Step 4–9）
 
