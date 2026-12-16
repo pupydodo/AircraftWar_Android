@@ -9,8 +9,11 @@ import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.GameServer;
+import okhttp3.Call;
 
 public final class GameActivity extends AircraftWarActivity {
     private static final String EXTRA_MODE = "edu.hitsz.aircraftwar.extra.DIFFICULTY";
@@ -24,9 +27,13 @@ public final class GameActivity extends AircraftWarActivity {
 
     private int resultScore;
     private long resultTime;
+    private int durationSeconds;
     private boolean scoreSaved;
+    private boolean uploaded;
+    private Call upload;
     private EditText nameInput;
     private Button saveScoreButton;
+    private Button uploadButton;
 
     /** 创建指向游戏页的显式 Intent，附带难度枚举名和音效开关。 */
     static Intent newIntent(Context context, Difficulty difficulty, boolean soundEnabled) {
@@ -46,7 +53,9 @@ public final class GameActivity extends AircraftWarActivity {
         if (savedState != null && savedState.getBoolean("result")) {
             resultScore = savedState.getInt("score");
             resultTime = savedState.getLong("time");
+            durationSeconds = savedState.getInt("duration");
             scoreSaved = savedState.getBoolean("saved");
+            uploaded = savedState.getBoolean("uploaded");
             showResult(savedState.getString("name", ""));
         } else {
             startGame();
@@ -60,7 +69,9 @@ public final class GameActivity extends AircraftWarActivity {
             state.putBoolean("result", true);
             state.putInt("score", resultScore);
             state.putLong("time", resultTime);
+            state.putInt("duration", durationSeconds);
             state.putBoolean("saved", scoreSaved);
+            state.putBoolean("uploaded", uploaded);
             state.putString("name", nameInput.getText().toString());
         }
     }
@@ -94,12 +105,15 @@ public final class GameActivity extends AircraftWarActivity {
         releaseGame();
         nameInput = null;
         saveScoreButton = null;
+        uploadButton = null;
         int id = ++gameId;
-        gameView = new BaseGame(this, difficulty, soundEnabled, score -> { //回调函数
+        gameView = new BaseGame(this, difficulty, soundEnabled, (score, seconds) -> {
             if (gameId == id && nameInput == null && !isFinishing()) {
                 resultScore = score;
                 resultTime = System.currentTimeMillis();
+                durationSeconds = seconds;
                 scoreSaved = false;
+                uploaded = false;
                 showResult("");
             }
         });
@@ -110,6 +124,10 @@ public final class GameActivity extends AircraftWarActivity {
     }
 
     private void releaseGame() {
+        if (upload != null) {
+            upload.cancel();
+            upload = null;
+        }
         if (gameView != null) {
             // 先更新对局编号，让旧视图的结束回调无法通过编号检查。
             gameId++;
@@ -123,6 +141,8 @@ public final class GameActivity extends AircraftWarActivity {
         addHeading(content, R.string.game_over, 34);
         content.addView(text(getString(R.string.result_score, difficulty.getDisplayName(), resultScore),
                 24, ACCENT, true), block(8));
+        content.addView(text(getString(R.string.game_duration, durationSeconds),
+                16, SECONDARY_TEXT, false), block(4));
 
         nameInput = new EditText(this);
         nameInput.setHint(R.string.player_name);
@@ -132,39 +152,77 @@ public final class GameActivity extends AircraftWarActivity {
         nameInput.setMinHeight(dp(48));
         content.addView(nameInput, block(16));
         saveScoreButton = button(R.string.save_score, false, this::saveScore);
-        if (scoreSaved) {
-            markScoreSaved();
-        }
-        content.addView(saveScoreButton, block(6));
+        uploadButton = button(R.string.upload_score, false, this::requestUpload);
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(saveScoreButton, new LinearLayout.LayoutParams(0, WRAP, 1));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, WRAP, 1);
+        right.leftMargin = dp(8);
+        actions.addView(uploadButton, right);
+        content.addView(actions, block(6));
+        updateActions();
         content.addView(button(R.string.replay, true, this::startGame), block(14));
         content.addView(button(R.string.main_menu, false, this::finish), block(6));
         // 用榜单页面替换游戏画面，结束音效继续播放。
         addScoreList(content, difficulty, 24);
     }
 
-    /** 校验昵称，保存本局成绩，并在保存成功后刷新榜单。 */
-    private void saveScore() {
+    private String readPlayerName() {
         String name = nameInput.getText().toString().trim();
-        if (name.isEmpty()) {
+        if (name.chars().allMatch(Character::isWhitespace)) {
             nameInput.requestFocus();
             nameInput.setError(getString(R.string.player_name_required));
-            return;
+            return null;
         }
-        if (!addScore(difficulty, name, resultScore, resultTime)) {
-            return;
-        }
-        markScoreSaved();
         WindowInsetsController controller = getWindow().getInsetsController();
         if (controller != null) {
             controller.hide(WindowInsets.Type.ime());
         }
-        refreshScores();
+        return name;
     }
 
-    private void markScoreSaved() {
-        scoreSaved = true;
-        nameInput.setEnabled(false);
-        saveScoreButton.setText(R.string.score_saved);
-        saveScoreButton.setEnabled(false);
+    private void saveScore() {
+        String name = readPlayerName();
+        if (name != null && addScore(difficulty, name, resultScore, resultTime)) {
+            scoreSaved = true;
+            updateActions();
+            showLeaderboard(false);
+        }
+    }
+
+    private void requestUpload() {
+        String name = readPlayerName();
+        if (name == null || uploaded || upload != null) {
+            return;
+        }
+        withServerPermission(() -> {
+            upload = GameServer.uploadScore(name, difficulty, resultScore, durationSeconds,
+                    () -> finishUpload(true), () -> finishUpload(false));
+            updateActions();
+        }, () -> Toast.makeText(this, R.string.server_permission_denied, Toast.LENGTH_LONG).show());
+    }
+
+    private void finishUpload(boolean success) {
+        upload = null;
+        uploaded = success;
+        updateActions();
+        if (success) {
+            showLeaderboard(true);
+        } else {
+            uploadButton.setText(R.string.retry_upload);
+            Toast.makeText(this, R.string.upload_error, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 本地保存与上传分别记账，任一成功后锁定同一局的昵称。 */
+    private void updateActions() {
+        nameInput.setEnabled(!scoreSaved && !uploaded && upload == null);
+        saveScoreButton.setEnabled(!scoreSaved);
+        saveScoreButton.setText(scoreSaved ? R.string.score_saved : R.string.save_score);
+        uploadButton.setEnabled(!uploaded && upload == null);
+        if (upload != null) {
+            uploadButton.setText(R.string.uploading);
+        } else {
+            uploadButton.setText(uploaded ? R.string.uploaded : R.string.upload_score);
+        }
     }
 }

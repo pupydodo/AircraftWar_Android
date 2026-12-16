@@ -1,8 +1,10 @@
 package edu.hitsz.application;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
+import android.content.pm.PackageManager;
 import android.database.SQLException;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -18,6 +20,8 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -25,6 +29,8 @@ import android.widget.Toast;
 import java.util.List;
 
 import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.GameServer;
+import okhttp3.Call;
 
 abstract class AircraftWarActivity extends Activity {
     static final int FOREGROUND = 0xFFF4FAFF;
@@ -33,6 +39,7 @@ abstract class AircraftWarActivity extends Activity {
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int PANEL = 0xFF172C42;
+    private static final int REQUEST_LOCAL_NETWORK = 1;
 
     private FrameLayout root;
     private LeaderboardStore leaderboard;
@@ -40,6 +47,12 @@ abstract class AircraftWarActivity extends Activity {
     private TextView scoreStatus;
     private Difficulty scoreDifficulty;
     private AlertDialog deleteDialog;
+    private RadioButton localTab;
+    private RadioButton onlineTab;
+    private Button refreshButton;
+    private Call scoreQuery;
+    private Runnable permissionGranted;
+    private Runnable permissionDenied;
 
     @Override
     @SuppressWarnings("deprecation")
@@ -64,9 +77,34 @@ abstract class AircraftWarActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelQuery();
         dismissDeleteDialog();
         leaderboard.close();
         super.onDestroy();
+    }
+
+    /** Android 17 及以上在首次联网操作时请求授权，单机功能不需要此权限。 */
+    final void withServerPermission(Runnable granted, Runnable denied) {
+        if (Build.VERSION.SDK_INT < 37 || checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                == PackageManager.PERMISSION_GRANTED) {
+            granted.run();
+            return;
+        }
+        permissionGranted = granted;
+        permissionDenied = denied;
+        requestPermissions(new String[]{Manifest.permission.ACCESS_LOCAL_NETWORK}, REQUEST_LOCAL_NETWORK);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_LOCAL_NETWORK && permissionGranted != null) {
+            boolean allowed = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            Runnable action = allowed ? permissionGranted : permissionDenied;
+            permissionGranted = null;
+            permissionDenied = null;
+            action.run();
+        }
     }
 
     /** 将页面内容作为榜单表头，供主菜单和结算页共用。 */
@@ -75,6 +113,18 @@ abstract class AircraftWarActivity extends Activity {
                 18, SECONDARY_TEXT, true);
         heading.setAccessibilityHeading(true);
         content.addView(heading, block(topMargin));
+        RadioGroup tabs = new RadioGroup(this);
+        tabs.setOrientation(RadioGroup.HORIZONTAL);
+        tabs.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        tabs.setBackground(panelBackground());
+        tabs.setPadding(dp(8), 0, dp(8), 0);
+        RadioButton local = addTab(tabs, R.string.local_scores);
+        RadioButton online = addTab(tabs, R.string.online_scores);
+        local.setChecked(true);
+        Button refresh = button(R.string.refresh_scores, false, this::refreshScores);
+        refresh.setMinWidth(0);
+        tabs.addView(refresh, new RadioGroup.LayoutParams(WRAP, WRAP));
+        content.addView(tabs, block(8));
         TextView status = text("", 16, SECONDARY_TEXT, false);
         content.addView(status, block(8));
 
@@ -84,6 +134,9 @@ abstract class AircraftWarActivity extends Activity {
         list.setDividerHeight(dp(6));
 
 
+        // 键盘弹出时 ListView 会重新布局，表头容器不能抢走昵称输入框的焦点。
+        content.setFocusableInTouchMode(false);
+        content.setFocusable(false);
         list.setItemsCanFocus(true);
         // 让页面控件和成绩共用一次滚动，避免嵌套两个滚动容器。
         list.addHeaderView(content, null, false);
@@ -91,12 +144,34 @@ abstract class AircraftWarActivity extends Activity {
                 score -> confirmDelete(difficulty, score));
         list.setAdapter(adapter);
         present(list);
-        content.requestFocus();
 
+        localTab = local;
+        onlineTab = online;
+        refreshButton = refresh;
         scoreAdapter = adapter;
         scoreStatus = status;
         scoreDifficulty = difficulty;
+        tabs.setOnCheckedChangeListener((group, id) -> refreshScores());
         refreshScores();
+    }
+
+    private RadioButton addTab(RadioGroup tabs, int label) {
+        RadioButton tab = new RadioButton(this);
+        tab.setId(View.generateViewId());
+        tab.setText(label);
+        tab.setTextColor(FOREGROUND);
+        tab.setMinHeight(dp(48));
+        tabs.addView(tab, new RadioGroup.LayoutParams(0, WRAP, 1));
+        return tab;
+    }
+
+    final void showLeaderboard(boolean online) {
+        RadioButton target = online ? onlineTab : localTab;
+        if (target.isChecked()) {
+            refreshScores();
+        } else {
+            target.setChecked(true);
+        }
     }
 
     final boolean addScore(Difficulty difficulty, String name, int score, long playedAt) {
@@ -109,30 +184,58 @@ abstract class AircraftWarActivity extends Activity {
         }
     }
 
-    /** 保存或删除后重新查询 SQLite，让排名和空列表提示跟随查询结果。 */
-    final void refreshScores() {
-        List<LeaderboardStore.Entry> scores;
-        try {
-            scores = leaderboard.getScores(scoreDifficulty);
-        } catch (SQLException error) {
-            scoreAdapter.replaceScores(List.of());
-            scoreStatus.setText(R.string.leaderboard_error);
-            scoreStatus.setVisibility(View.VISIBLE);
+    /** 先取消旧请求，防止较晚收到的在线榜覆盖用户刚切回的本地榜。 */
+    private void refreshScores() {
+        cancelQuery();
+        if (onlineTab.isChecked()) {
+            showStatus(R.string.loading_scores);
+            refreshButton.setEnabled(false);
+            withServerPermission(() -> scoreQuery = GameServer.loadScores(scoreDifficulty,
+                    this::displayScores, () -> showStatus(R.string.online_error)),
+                    () -> showStatus(R.string.server_permission_denied));
             return;
         }
+        try {
+            displayScores(leaderboard.getScores(scoreDifficulty));
+        } catch (SQLException error) {
+            showStatus(R.string.leaderboard_error);
+        }
+    }
+
+    private void displayScores(List<ScoreEntry> scores) {
+        scoreQuery = null;
+        refreshButton.setEnabled(true);
         scoreAdapter.replaceScores(scores);
         scoreStatus.setText(R.string.no_scores);
         scoreStatus.setVisibility(scores.isEmpty() ? View.VISIBLE : View.GONE);
     }
 
-    private void confirmDelete(Difficulty difficulty, LeaderboardStore.Entry score) {
+    private void showStatus(int message) {
+        scoreQuery = null;
+        refreshButton.setEnabled(true);
+        scoreAdapter.replaceScores(List.of());
+        scoreStatus.setText(message);
+        scoreStatus.setVisibility(View.VISIBLE);
+    }
+
+    private void cancelQuery() {
+        if (scoreQuery != null) {
+            scoreQuery.cancel();
+            scoreQuery = null;
+        }
+    }
+
+    private void confirmDelete(Difficulty difficulty, ScoreEntry score) {
+        if (score.isOnline()) {
+            return;
+        }
         LeaderboardAdapter adapter = scoreAdapter;
         AlertDialog confirmation = new AlertDialog.Builder(this)
-                .setMessage(getString(R.string.delete_score_prompt, score.player, score.score))
+                .setMessage(getString(R.string.delete_score_prompt, score.player(), score.score()))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.delete, (dialog, button) -> {
                     try {
-                        leaderboard.delete(difficulty, score.id);
+                        leaderboard.delete(difficulty, score.id());
                         // 页面可能已切换，只刷新发起删除的榜单。
                         if (scoreAdapter == adapter) {
                             refreshScores();
@@ -182,6 +285,12 @@ abstract class AircraftWarActivity extends Activity {
         return content;
     }
     final void present(View view) {
+        cancelQuery();
+        permissionGranted = null;
+        permissionDenied = null;
+        localTab = null;
+        onlineTab = null;
+        refreshButton = null;
         dismissDeleteDialog();
         scoreAdapter = null;
         scoreStatus = null;

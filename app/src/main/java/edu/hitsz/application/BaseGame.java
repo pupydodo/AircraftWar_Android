@@ -21,7 +21,6 @@ import java.util.EnumMap;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.function.IntConsumer;
 
 import edu.hitsz.aircraftwar.R;
 import edu.hitsz.basic.AbstractFlyingObject;
@@ -37,7 +36,12 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
 
     private final Game game;
     private final GameAudio audio;
-    private final IntConsumer onGameOver;
+    public interface GameOverListener {
+        void onGameOver(int score, int durationSeconds);
+    }
+
+    private final GameOverListener listener;
+    private long playedMillis;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Bitmap background;
     private final Map<Sprite, Bitmap> sprites;
@@ -62,9 +66,9 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     private boolean bossActive;
 
     public BaseGame(Context context, Difficulty difficulty, boolean soundEnabled,
-                    IntConsumer onGameOver) {
+                    GameOverListener listener) {
         super(context);
-        this.onGameOver = onGameOver;
+        this.listener = listener;
         game = Game.create(difficulty);
         audio = new GameAudio(context, soundEnabled);
         int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -173,6 +177,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     /** 在游戏线程中逐帧处理输入、推进对局并绘制画面。英雄机阵亡时，将最终得分交给主线程上的结束回调。 */
     @Override
     public void run() {
+        // 恢复游戏会重新启动渲染线程，每次只累计当前前台片段的时长。
+        long startedAt = SystemClock.uptimeMillis();
         while (!Thread.currentThread().isInterrupted()) {
             long frameStart = SystemClock.uptimeMillis();
             DragDelta drag;
@@ -188,11 +194,12 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             if (game.isGameOver()) {
                 finished = true;
                 int finalScore = game.getScore();
+                int seconds = (int) ((playedMillis + SystemClock.uptimeMillis() - startedAt) / 1000);
                 // 把结束回调交给主线程执行，因为回调会更新结算界面。
                 ui.post(() -> {
                     if (!released) {
                         audio.gameOver();
-                        onGameOver.accept(finalScore);
+                        listener.onGameOver(finalScore, seconds);
                     }
                 });
                 return;
@@ -217,6 +224,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
                 }
             }
         }
+        playedMillis += SystemClock.uptimeMillis() - startedAt;
     }
 
     private void drawFrame(Viewport frameViewport) {

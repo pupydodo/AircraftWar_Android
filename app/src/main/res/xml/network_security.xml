@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 模拟器用 10.0.2.2 访问电脑的回环地址，仅调试版允许该地址使用 HTTP。 -->
+    <!-- 仅允许模拟器通过此地址访问电脑上的实验服务器，其他地址仍要求 HTTPS。 -->
+    <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain>10.0.2.2</domain>
     </domain-config>
