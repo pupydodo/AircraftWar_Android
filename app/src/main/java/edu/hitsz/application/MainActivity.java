@@ -1,12 +1,15 @@
 package edu.hitsz.application;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -14,17 +17,23 @@ import android.widget.Switch;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
+import edu.hitsz.aircraftwar.BuildConfig;
 import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.GameServer;
+import okhttp3.Call;
 
 public final class MainActivity extends AircraftWarActivity {
     private static final String MODE = "difficulty";
     private static final String AUDIO = "sound";
+    private static final int REQUEST_LOCAL_NETWORK = 1;
 
     private SharedPreferences preferences;
     private Difficulty difficulty;
     private boolean soundEnabled;
     private boolean scoresOpen;
     private Runnable unregisterBackCallback;
+    private Call healthCheck;
+    private Button checkButton;
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -48,6 +57,7 @@ public final class MainActivity extends AircraftWarActivity {
 
     @Override
     protected void onDestroy() {
+        cancelHealthCheck();
         clearScoreBackCallback();
         super.onDestroy();
     }
@@ -109,6 +119,55 @@ public final class MainActivity extends AircraftWarActivity {
 
         content.addView(button(R.string.start_game, true, this::startGame), block(16));
         content.addView(button(R.string.leaderboard, false, this::showScores), block(6));
+
+        if (BuildConfig.DEBUG) {
+            checkButton = button(R.string.check_server, false, this::requestServerCheck);
+            content.addView(checkButton, block(6));
+        }
+    }
+
+    private void requestServerCheck() {
+        // Android 17 起，访问模拟器的宿主机地址需要本地网络权限。
+        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_LOCAL_NETWORK},
+                    REQUEST_LOCAL_NETWORK);
+            return;
+        }
+        checkServer(checkButton);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode != REQUEST_LOCAL_NETWORK || checkButton == null || scoresOpen) {
+            return;
+        }
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            checkServer(checkButton);
+        } else {
+            checkButton.setText(R.string.server_permission_denied);
+        }
+    }
+
+    private void checkServer(Button check) {
+        check.setEnabled(false);
+        check.setText(R.string.checking_server);
+        healthCheck = GameServer.checkHealth(healthy -> runOnUiThread(() -> {
+            if (!check.isAttachedToWindow()) {
+                return;
+            }
+            healthCheck = null;
+            check.setEnabled(true);
+            check.setText(healthy ? R.string.server_ok : R.string.server_unavailable);
+        }));
+    }
+
+    private void cancelHealthCheck() {
+        if (healthCheck != null) {
+            healthCheck.cancel();
+            healthCheck = null;
+        }
     }
 
     /** 打开独立的游戏页，并传入菜单选中的难度和音效设置。 */
@@ -117,6 +176,8 @@ public final class MainActivity extends AircraftWarActivity {
     }
 
     private void showScores() {
+        cancelHealthCheck();
+        checkButton = null;
         scoresOpen = true;
         LinearLayout content = createPageContent();
         addHeading(content, R.string.leaderboard, 34);

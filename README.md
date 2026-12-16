@@ -18,6 +18,23 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。连接已启用调试�
 .\gradlew.bat :app:installDebug
 ```
 
+## 实验五 · 测试服务器连接
+
+`server` 是独立的 Spring Boot 工程，复用仓库中的 Gradle Wrapper。在仓库根目录打开 PowerShell，运行以下命令。首次构建需要联网下载依赖。
+
+```powershell
+.\gradlew.bat -p server test
+.\gradlew.bat -p server run
+```
+
+保持服务端运行。在另一个终端执行 `Invoke-RestMethod http://127.0.0.1:18085/api/health`，应返回 `service=aircraftwar` 和 `status=ok`。
+
+启动 Android Studio 模拟器，安装 Debug 版，在主菜单点击“测试服务器连接”。Android 17（API 37）及以上首次测试时，系统会请求本地网络访问权限，弹窗中可能显示为“附近的设备”。拒绝后仍可玩单机，允许后可继续测试。
+
+出现“连接成功”后，在服务端终端按 Ctrl+C 停服，再点击测试应提示“连接失败”。重启服务端后可以直接重试。
+
+服务端仅监听本机。模拟器通过 `10.0.2.2` 访问电脑，Debug 版仅为该地址放行明文 HTTP。Release 版不显示测试按钮。当前配置用于模拟器联调，尚不支持局域网真机。参见[实验五通信协议](server/PROTOCOL.md)。
+
 ## 移植说明
 
 - `Game` 每 40 ms 更新一次独立的游戏实例。保留敌机工厂、射击策略、道具观察者和难度模板。

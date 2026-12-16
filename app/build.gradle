@@ -2,7 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}
+
 android {
+    buildFeatures {
+        buildConfig = true
+    }
+
     namespace = 'edu.hitsz.aircraftwar'
     compileSdk {
         version = release(37)
