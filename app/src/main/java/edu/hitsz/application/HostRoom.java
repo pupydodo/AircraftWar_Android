@@ -1,0 +1,236 @@
+package edu.hitsz.application;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.view.Gravity;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import org.json.JSONException;
+
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
+
+import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.lan.LanAddresses;
+import edu.hitsz.network.lan.LanDiscovery;
+import edu.hitsz.network.lan.LanRoom;
+
+import static edu.hitsz.application.AircraftWarActivity.ACCENT;
+import static edu.hitsz.application.AircraftWarActivity.FOREGROUND;
+import static edu.hitsz.application.AircraftWarActivity.MATCH;
+import static edu.hitsz.application.AircraftWarActivity.SECONDARY_TEXT;
+
+/** 房主页面和一局游戏的生命周期。后台线程依次执行开房、编码、暂停和结束。 */
+final class HostRoom {
+    private static final Object FRAME = new Object();
+    private final GameActivity owner;
+    private final Difficulty difficulty;
+    private final Runnable start;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Handler worker;
+    private final SharedPreferences settings;
+    private LanDiscovery discovery;
+    private LanRoom room;
+    private TextView status;
+    private String name;
+    private String address;
+    private int viewers;
+    private BaseGame gameView;
+    private volatile boolean closed;
+
+    HostRoom(GameActivity owner, Difficulty difficulty, Runnable start) {
+        this.owner = owner;
+        this.difficulty = difficulty;
+        this.start = start;
+        settings = owner.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        HandlerThread thread = new HandlerThread("AircraftWar-Host");
+        thread.start();
+        worker = new Handler(thread.getLooper());
+    }
+
+    void open() {
+        LinearLayout content = page();
+        content.addView(owner.text(owner.getString(R.string.room_name), 16, SECONDARY_TEXT, true),
+                owner.block(26));
+        EditText input = new EditText(owner);
+        input.setSingleLine();
+        input.setTextColor(FOREGROUND);
+        input.setTextSize(21);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)});
+        input.setSelectAllOnFocus(true);
+        input.setText(settings.getString("lanName", owner.getString(R.string.room_default,
+                String.valueOf(ThreadLocalRandom.current().nextInt(1000, 10000)))));
+        content.addView(input, owner.block(6));
+        TextView hint = owner.text(owner.getString(R.string.room_hint), 16, SECONDARY_TEXT, false);
+        content.addView(hint, owner.block(14));
+        Button host = owner.button(R.string.room_open, true);
+        host.setOnClickListener(view -> {
+            name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                input.setError(owner.getString(R.string.room_name_required));
+                return;
+            }
+            WindowInsetsController controller = owner.getWindow().getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.ime());
+            }
+            settings.edit().putString("lanName", name).apply();
+            input.setEnabled(false);
+            host.setEnabled(false);
+            host.setText(R.string.room_connecting);
+            worker.post(() -> {
+                try {
+                    List<Inet4Address> addresses = LanAddresses.ipv4(owner);
+                    room = new LanRoom(addresses, name, difficulty,
+                            count -> main.post(() -> updateViewers(count)), null);
+                    main.post(() -> showLobby(addresses));
+                } catch (IOException | SecurityException error) {
+                    main.post(() -> {
+                        if (!closed) {
+                            input.setEnabled(true);
+                            host.setEnabled(true);
+                            host.setText(R.string.room_retry);
+                            hint.setText(R.string.room_create_failed);
+                        }
+                    });
+                }
+            });
+        });
+        content.addView(host, owner.block(22));
+        content.addView(owner.button(R.string.main_menu, false, owner::finish), owner.block(6));
+    }
+
+    private LinearLayout page() {
+        LinearLayout content = owner.openPage();
+        content.setGravity(Gravity.CENTER_VERTICAL);
+        content.addView(line(owner.getString(R.string.host_title, difficulty.getDisplayName()), 26,
+                FOREGROUND), owner.block(0));
+        return content;
+    }
+
+    private TextView line(String value, int size, int color) {
+        TextView text = owner.text(value, size, color, color != SECONDARY_TEXT);
+        text.setGravity(Gravity.CENTER);
+        return text;
+    }
+
+    private void showLobby(List<Inet4Address> addresses) {
+        if (closed) {
+            return;
+        }
+        LinearLayout content = page();
+        LinearLayout panel = new LinearLayout(owner);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(owner.dp(12), owner.dp(16), owner.dp(12), owner.dp(16));
+        panel.setBackground(owner.panelBackground());
+        TextView title = line(name, 26, ACCENT);
+        panel.addView(title, owner.block(0));
+        status = line("", 16, FOREGROUND);
+        panel.addView(status, owner.block(6));
+        updateViewers(viewers);
+        panel.addView(line(owner.getString(R.string.room_address), 14, SECONDARY_TEXT), owner.block(18));
+        for (Inet4Address ip : addresses) {
+            String endpoint = ip.getHostAddress() + ":" + room.port();
+            if (address == null) {
+                address = endpoint;
+            }
+            TextView value = line(endpoint, 18, FOREGROUND);
+            value.setTextIsSelectable(true);
+            panel.addView(value, owner.block(4));
+        }
+        content.addView(panel, owner.block(20));
+        TextView tip = line(owner.getString(R.string.room_public), 15, SECONDARY_TEXT);
+        content.addView(tip, owner.block(16));
+        content.addView(owner.button(R.string.start_game, true, start), owner.block(20));
+        content.addView(owner.button(R.string.main_menu, false, owner::finish), owner.block(6));
+
+        // 即使所在网络禁用组播，也可通过上方的 IP 和端口直连。
+        discovery = new LanDiscovery(owner);
+        discovery.advertise(name, difficulty, room.port(), registered -> {
+            name = registered;
+            title.setText(name);
+            room.rename(name);
+            updateViewers(viewers);
+        }, () -> tip.setText(R.string.room_manual_only));
+    }
+
+    void showGame(BaseGame game) {
+        gameView = game;
+        LinearLayout content = new LinearLayout(owner);
+        content.setOrientation(LinearLayout.VERTICAL);
+        status = line("", 15, ACCENT);
+        status.setPadding(0, owner.dp(5), 0, owner.dp(5));
+        updateViewers(viewers);
+        content.addView(status, owner.block(0));
+        content.addView(game, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        owner.present(content);
+    }
+
+    private void updateViewers(int count) {
+        viewers = count;
+        if (!closed && status != null) {
+            status.setText(gameView == null ? owner.getString(R.string.room_viewers, count)
+                    : owner.getString(R.string.room_live, name, count, address));
+        }
+    }
+
+    void publish(GameSnapshot frame) {
+        if (!closed) {
+            worker.removeCallbacksAndMessages(FRAME);
+            worker.postDelayed(() -> {
+                try {
+                    room.publish(frame);
+                } catch (JSONException error) {
+                    main.post(() -> {
+                        if (!closed) {
+                            gameView.stopSharing();
+                            status.setText(R.string.room_offline);
+                            close();
+                        }
+                    });
+                }
+            }, FRAME, 0);
+        }
+    }
+
+    void setPaused(boolean paused) {
+        if (!closed) {
+            worker.post(() -> room.setPaused(paused));
+        }
+    }
+
+    void end(int score) {
+        finish(() -> room.end(score));
+    }
+
+    void close() {
+        finish(() -> {
+            if (room != null) {
+                room.close();
+            }
+        });
+    }
+
+    private void finish(Runnable action) {
+        if (!closed) {
+            closed = true;
+            if (discovery != null) {
+                discovery.close();
+            }
+            // 让最后一帧先于 END 发出。开房时按返回也能等端口绑定完成后关闭它。
+            worker.post(action);
+            worker.getLooper().quitSafely();
+        }
+    }
+}

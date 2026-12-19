@@ -2,6 +2,7 @@ package edu.hitsz.application;
 
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.Switch;
+import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -114,6 +116,15 @@ public final class MainActivity extends AircraftWarActivity {
         content.addView(audio, block(10));
 
         content.addView(button(R.string.start_game, true, this::startGame), block(16));
+        LinearLayout rooms = new LinearLayout(this);
+        rooms.addView(button(R.string.host_room, false,
+                () -> openLan(GameActivity.hostIntent(this, difficulty, soundEnabled))),
+                new LinearLayout.LayoutParams(0, WRAP, 1));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, WRAP, 1);
+        right.leftMargin = dp(8);
+        rooms.addView(button(R.string.join_room, false,
+                () -> openLan(new Intent(this, SpectateActivity.class))), right);
+        content.addView(rooms, block(6));
         content.addView(button(R.string.leaderboard, false, this::showScores), block(6));
 
         if (BuildConfig.DEBUG) {
@@ -145,6 +156,11 @@ public final class MainActivity extends AircraftWarActivity {
     /** 打开独立的游戏页，并传入菜单选中的难度和音效设置。 */
     private void startGame() {
         startActivity(GameActivity.newIntent(this, difficulty, soundEnabled));
+    }
+
+    private void openLan(Intent target) {
+        withServerPermission(() -> startActivity(target),
+                () -> Toast.makeText(this, R.string.server_permission_denied, Toast.LENGTH_LONG).show());
     }
 
     private void showScores() {

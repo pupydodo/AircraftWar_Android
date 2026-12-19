@@ -2,13 +2,7 @@ package edu.hitsz.application;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -17,21 +11,20 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.ViewConfiguration;
 
-import java.util.EnumMap;
-import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Consumer;
 
 import edu.hitsz.aircraftwar.R;
-import edu.hitsz.basic.AbstractFlyingObject;
+import edu.hitsz.application.GameRenderer.Viewport;
 
 /**
- * Owns the SurfaceView loop. MainActivity constructs the view with the session settings.
+ * Owns the SurfaceView loop. GameActivity constructs the view with the session settings.
  * Only the render thread moves the game objects or draws them.
  */
 @SuppressLint("ViewConstructor")
 public final class BaseGame extends SurfaceView implements SurfaceHolder.Callback, Runnable {
-    private static final int SURROUND_COLOR = 0xff08111f;
+    private static final int SNAPSHOT_INTERVAL = 2;
     private static final int NO_POINTER = -1;
 
     private final Game game;
@@ -43,11 +36,10 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     private final GameOverListener listener;
     private long playedMillis;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final Bitmap background;
-    private final Map<Sprite, Bitmap> sprites;
-    private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final Paint hudPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF backgroundBounds = new RectF();
+    private final GameRenderer renderer;
+    private volatile Consumer<GameSnapshot> onFrame;
+    private int streamTicks;
+    private long snapshotSeq;
     private final Queue<DragDelta> pendingDrags = new ConcurrentLinkedQueue<>();
     private final float touchSlopSquared;
 
@@ -67,8 +59,14 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
 
     public BaseGame(Context context, Difficulty difficulty, boolean soundEnabled,
                     GameOverListener listener) {
+        this(context, difficulty, soundEnabled, listener, null);
+    }
+
+    BaseGame(Context context, Difficulty difficulty, boolean soundEnabled,
+             GameOverListener listener, Consumer<GameSnapshot> onFrame) {
         super(context);
         this.listener = listener;
+        this.onFrame = onFrame;
         game = Game.create(difficulty);
         audio = new GameAudio(context, soundEnabled);
         int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
@@ -79,20 +77,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             }
         }));
 
-        background = decode(switch (difficulty) {
-            case EASY -> R.drawable.bg;
-            case NORMAL -> R.drawable.bg2;
-            case HARD -> R.drawable.bg3;
-        });
-        sprites = new EnumMap<>(Sprite.class);
-        for (Sprite sprite : Sprite.values()) {
-            sprites.put(sprite, decode(spriteResource(sprite)));
-        }
-
-        hudPaint.setColor(Color.WHITE);
-        hudPaint.setTextSize(24);
-        hudPaint.setTypeface(Typeface.DEFAULT_BOLD);
-        hudPaint.setShadowLayer(3, 0, 2, Color.BLACK);
+        renderer = new GameRenderer(getResources(), difficulty);
         setContentDescription(context.getString(R.string.game_play_area));
         setFocusable(true);
         getHolder().addCallback(this);
@@ -107,6 +92,10 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         resumed = false;
         stopRendering();
         audio.setActive(false);
+    }
+
+    void stopSharing() {
+        onFrame = null;
     }
 
     public void release() {
@@ -191,7 +180,14 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             backgroundOffset = (backgroundOffset + 1) % Game.HEIGHT;
             drawFrame(viewport);
 
-            if (game.isGameOver()) {
+            // 首帧、此后每两帧以及阵亡帧各采集一次，暂停再恢复时继续本局序号。
+            boolean gameOver = game.isGameOver();
+            Consumer<GameSnapshot> capture = onFrame;
+            if (capture != null && (streamTicks++ % SNAPSHOT_INTERVAL == 0 || gameOver)) {
+                capture.accept(GameSnapshot.capture(++snapshotSeq, backgroundOffset, game));
+            }
+
+            if (gameOver) {
                 finished = true;
                 int finalScore = game.getScore();
                 int seconds = (int) ((playedMillis + SystemClock.uptimeMillis() - startedAt) / 1000);
@@ -234,43 +230,10 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             return;
         }
         try {
-            canvas.drawColor(SURROUND_COLOR);
-            canvas.save();
-            canvas.translate(frameViewport.left, frameViewport.top);
-            canvas.scale(frameViewport.scale, frameViewport.scale);
-            canvas.clipRect(0, 0, Game.WIDTH, Game.HEIGHT);
-            drawBackground(canvas, backgroundOffset - Game.HEIGHT);
-            drawBackground(canvas, backgroundOffset);
-            drawObjects(canvas, game.getEnemyBullets());
-            drawObjects(canvas, game.getHeroBullets());
-            drawObjects(canvas, game.getEnemyAircrafts());
-            drawObjects(canvas, game.getProps());
-            drawObject(canvas, game.getHero());
-            canvas.drawText(getResources().getString(R.string.game_hud_score, game.getScore()),
-                    14, 31, hudPaint);
-            canvas.drawText(getResources().getString(R.string.game_hud_life, game.getHero().getHp()),
-                    14, 60, hudPaint);
-            canvas.restore();
+            renderer.draw(canvas, frameViewport, game, backgroundOffset);
         } finally {
             holder.unlockCanvasAndPost(canvas);
         }
-    }
-
-    private void drawBackground(Canvas canvas, int top) {
-        backgroundBounds.set(0, top, Game.WIDTH, top + Game.HEIGHT);
-        canvas.drawBitmap(background, null, backgroundBounds, bitmapPaint);
-    }
-
-    private void drawObjects(Canvas canvas, Iterable<? extends AbstractFlyingObject> objects) {
-        for (AbstractFlyingObject object : objects) {
-            drawObject(canvas, object);
-        }
-    }
-
-    private void drawObject(Canvas canvas, AbstractFlyingObject object) {
-        Bitmap bitmap = sprites.get(object.getSprite());
-        canvas.drawBitmap(bitmap, object.getLocationX() - bitmap.getWidth() / 2f,
-                object.getLocationY() - bitmap.getHeight() / 2f, bitmapPaint);
     }
 
     @Override
@@ -343,41 +306,5 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         }
     }
 
-    private Bitmap decode(int resource) {
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inScaled = false;
-        return BitmapFactory.decodeResource(getResources(), resource, options);
-    }
-
-    private static int spriteResource(Sprite sprite) {
-        return switch (sprite) {
-            case HERO -> R.drawable.hero;
-            case BOSS -> R.drawable.boss;
-            case BULLET_ENEMY -> R.drawable.bullet_enemy;
-            case BULLET_HERO -> R.drawable.bullet_hero;
-            case ELITE -> R.drawable.elite;
-            case ELITE_PLUS -> R.drawable.elite_plus;
-            case ELITE_PRO -> R.drawable.elite_pro;
-            case MOB -> R.drawable.mob;
-            case PROP_BLOOD -> R.drawable.prop_blood;
-            case PROP_BOMB -> R.drawable.prop_bomb;
-            case PROP_BULLET -> R.drawable.prop_bullet;
-            case PROP_BULLET_PLUS -> R.drawable.prop_bullet_plus;
-            case PROP_FREEZE -> R.drawable.prop_freeze;
-        };
-    }
-
     private record DragDelta(int x, int y) { }
-
-    private static final class Viewport {
-        private final float scale;
-        private final float left;
-        private final float top;
-
-        Viewport(int width, int height) {
-            scale = Math.min(width / (float) Game.WIDTH, height / (float) Game.HEIGHT);
-            left = (width - Game.WIDTH * scale) / 2;
-            top = (height - Game.HEIGHT * scale) / 2;
-        }
-    }
 }

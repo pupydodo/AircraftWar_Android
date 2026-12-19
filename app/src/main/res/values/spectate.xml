@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_room">局域网开房</string>
+    <string name="join_room">局域网观战</string>
+    <string name="host_title">%1$s模式 · 局域网开房</string>
+    <string name="room_name">房间名称</string>
+    <string name="room_default">飞行员 %1$s</string>
+    <string name="room_name_required">请输入房间名称</string>
+    <string name="room_open">开放房间</string>
+    <string name="room_connecting">正在开放房间…</string>
+    <string name="room_create_failed">无法开房，请连接 Wi-Fi 或开启热点后重试。</string>
+    <string name="room_retry">重新开房</string>
+    <string name="room_hint">开放后，同一局域网的其他人可以发现并观看本局游戏。退出或结算时房间自动关闭。</string>
+    <string name="room_public">朋友可在“局域网观战”中选择这个房间，也可以在开局后加入。</string>
+    <string name="room_manual_only">自动发现不可用，请让朋友输入上方地址直接连接。</string>
+    <string name="room_address">直连地址</string>
+    <string name="room_viewers">%1$d 人观战</string>
+    <string name="room_live">%1$s　·　%2$d 人观战\n%3$s</string>
+    <string name="room_offline">观战已断开，游戏继续</string>
+    <string name="room_replay">开新房再玩一局</string>
+    <string name="room_search">正在搜索附近的房间…</string>
+    <string name="search_hint">连接房主所在的 Wi-Fi 或热点。找不到房间时，可以输入房主显示的直连地址。</string>
+    <string name="room_search_failed">搜索失败，请刷新或直连</string>
+    <string name="room_count">找到 %1$d 个房间</string>
+    <string name="refresh_rooms">刷新</string>
+    <string name="room_watch">加入</string>
+    <string name="room_mode">%1$s模式</string>
+    <string name="room_join_hint">例如 192.168.1.5:41236</string>
+    <string name="room_invalid">请输入局域网 IPv4 地址和端口，例如 192.168.1.5:41236</string>
+    <string name="room_enter">直接连接</string>
+    <string name="room_joining">正在连接…</string>
+    <string name="room_resolve_failed">找不到这个房间，请刷新或使用直连地址。</string>
+    <string name="room_wrong_version">房间版本不兼容，请确认双方使用相同的游戏版本。</string>
+    <string name="room_join_failed">无法加入房间，请检查双方网络、房间状态和直连地址。</string>
+    <string name="spectate_title">%1$s模式　·　%2$s</string>
+    <string name="spectate_area">实时观战画面</string>
+    <string name="spectate_waiting">等待房主开始游戏</string>
+    <string name="spectate_paused">房主已暂停游戏</string>
+    <string name="spectate_end">游戏结束\n最终得分 %1$d</string>
+    <string name="spectate_closed">房主已离开</string>
+    <string name="spectate_lost">与房主的连接已断开</string>
+    <string name="spectate_exit">退出观战</string>
+    <string name="spectate_again">加入其他房间</string>
+    <string name="spectate_retry">重新连接</string>
+</resources>

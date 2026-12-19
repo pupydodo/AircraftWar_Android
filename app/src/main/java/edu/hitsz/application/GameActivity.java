@@ -18,11 +18,13 @@ import okhttp3.Call;
 public final class GameActivity extends AircraftWarActivity {
     private static final String EXTRA_MODE = "edu.hitsz.aircraftwar.extra.DIFFICULTY";
     private static final String EXTRA_AUDIO = "edu.hitsz.aircraftwar.extra.SOUND";
+    private static final String EXTRA_HOST = "edu.hitsz.aircraftwar.extra.HOST";
 
     private Difficulty difficulty;
     private boolean soundEnabled;
     private boolean resumed;
     private BaseGame gameView;
+    private HostRoom room;
     private int gameId;
 
     private int resultScore;
@@ -42,6 +44,10 @@ public final class GameActivity extends AircraftWarActivity {
                 .putExtra(EXTRA_AUDIO, soundEnabled);
     }
 
+    static Intent hostIntent(Context context, Difficulty difficulty, boolean soundEnabled) {
+        return newIntent(context, difficulty, soundEnabled).putExtra(EXTRA_HOST, true);
+    }
+
     @Override
     protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
@@ -58,7 +64,7 @@ public final class GameActivity extends AircraftWarActivity {
             uploaded = savedState.getBoolean("uploaded");
             showResult(savedState.getString("name", ""));
         } else {
-            startGame();
+            prepareGame();
         }
     }
 
@@ -81,6 +87,9 @@ public final class GameActivity extends AircraftWarActivity {
         super.onResume();
         resumed = true;
         if (gameView != null) {
+            if (room != null) {
+                room.setPaused(false);
+            }
             gameView.resume();
         }
     }
@@ -90,6 +99,9 @@ public final class GameActivity extends AircraftWarActivity {
         resumed = false;
         if (gameView != null) {
             gameView.pause();
+            if (room != null) {
+                room.setPaused(true);
+            }
         }
         super.onPause();
     }
@@ -100,15 +112,28 @@ public final class GameActivity extends AircraftWarActivity {
         super.onDestroy();
     }
 
-    /** 按当前设置创建新一局，并把游戏的 SurfaceView 挂到页面上。 */
-    private void startGame() {
+    private void prepareGame() {
         releaseGame();
         nameInput = null;
         saveScoreButton = null;
         uploadButton = null;
+        if (getIntent().getBooleanExtra(EXTRA_HOST, false)) {
+            room = new HostRoom(this, difficulty, this::startGame);
+            room.open();
+        } else {
+            startGame();
+        }
+    }
+
+    /** 单机直接开始，开房时等房主确认后再启动游戏循环。 */
+    private void startGame() {
         int id = ++gameId;
         gameView = new BaseGame(this, difficulty, soundEnabled, (score, seconds) -> {
             if (gameId == id && nameInput == null && !isFinishing()) {
+                if (room != null) {
+                    room.end(score);
+                    room = null;
+                }
                 resultScore = score;
                 resultTime = System.currentTimeMillis();
                 durationSeconds = seconds;
@@ -116,8 +141,12 @@ public final class GameActivity extends AircraftWarActivity {
                 uploaded = false;
                 showResult("");
             }
-        });
-        present(gameView);
+        }, room == null ? null : room::publish);
+        if (room == null) {
+            present(gameView);
+        } else {
+            room.showGame(gameView);
+        }
         if (resumed) {
             gameView.resume();
         }
@@ -133,6 +162,10 @@ public final class GameActivity extends AircraftWarActivity {
             gameId++;
             gameView.release();
             gameView = null;
+        }
+        if (room != null) {
+            room.close();
+            room = null;
         }
     }
 
@@ -160,7 +193,9 @@ public final class GameActivity extends AircraftWarActivity {
         actions.addView(uploadButton, right);
         content.addView(actions, block(6));
         updateActions();
-        content.addView(button(R.string.replay, true, this::startGame), block(14));
+        int replay = getIntent().getBooleanExtra(EXTRA_HOST, false)
+                ? R.string.room_replay : R.string.replay;
+        content.addView(button(replay, true, this::prepareGame), block(14));
         content.addView(button(R.string.main_menu, false, this::finish), block(6));
         // 用榜单页面替换游戏画面，结束音效继续播放。
         addScoreList(content, difficulty, 24);
