@@ -13,6 +13,10 @@
         android:theme="@style/Theme.AircraftWar"
         tools:targetApi="33">
         <activity
+            android:name="edu.hitsz.application.BattleActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:exported="false" />
+        <activity
             android:name="edu.hitsz.application.SpectateActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="false" />

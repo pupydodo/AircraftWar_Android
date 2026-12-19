@@ -1,0 +1,341 @@
+package edu.hitsz.application;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.Network;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.net.InetAddress;
+
+import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.lan.BattleSession;
+import edu.hitsz.network.lan.LanDiscovery;
+
+/** 两台设备各跑一局 BaseGame，只有变动的得分和开局、结束信号经过连接。 */
+public final class BattleActivity extends AircraftWarActivity implements BattleSession.Listener {
+    private static final int RIVAL = 0xFFFFC58C;
+    private static final int COUNTDOWN_MS = 3000;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable countdown = this::tickCountdown;
+    private long startAt;
+    private TextView count;
+    private Difficulty difficulty;
+    private boolean sound;
+    private boolean guest;
+    private boolean resumed;
+    private boolean playing;
+    private HostRoom host;
+    private RoomBrowser browser;
+    private BattleSession session;
+    private BaseGame game;
+    private int mine;
+    private int opponent;
+    private boolean opponentDone;
+    private TextView myScore;
+    private TextView otherScore;
+    private TextView otherLabel;
+    private TextView difference;
+    private boolean settled;
+
+    static Intent newIntent(Context context, Difficulty difficulty, boolean sound) {
+        return new Intent(context, BattleActivity.class)
+                .putExtra("difficulty", difficulty.name()).putExtra("sound", sound);
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        sound = getIntent().getBooleanExtra("sound", true);
+        String mode = getIntent().getStringExtra("difficulty");
+        difficulty = mode == null ? Difficulty.EASY : Difficulty.valueOf(mode);
+        if (state != null && state.getBoolean("settled")) {
+            guest = state.getBoolean("guest");
+            difficulty = Difficulty.valueOf(state.getString("difficulty", difficulty.name()));
+            onResult(state.getInt("mine"), state.getInt("opponent"));
+        } else if (state != null && state.getBoolean("guest")) {
+            showBrowser(state.getString("address", ""));
+        } else {
+            showHost();
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("guest", guest);
+        if (browser != null) {
+            state.putString("address", browser.address());
+        }
+        if (settled) {
+            state.putBoolean("settled", true);
+            state.putString("difficulty", difficulty.name());
+            state.putInt("mine", mine);
+            state.putInt("opponent", opponent);
+        }
+    }
+
+    private void showHost() {
+        reset();
+        guest = false;
+        session = new BattleSession(true, main::post, this);
+        host = new HostRoom(this, difficulty, session::start);
+        host.open(session, () -> showBrowser(""));
+    }
+
+    private void showBrowser(String address) {
+        reset();
+        guest = true;
+        browser = new RoomBrowser(this, LanDiscovery.Mode.BATTLE, this::connect);
+        browser.show(address);
+        if (resumed) {
+            browser.start();
+        }
+    }
+
+    private void connect(InetAddress address, int port, Network route) {
+        session = new BattleSession(false, main::post, this);
+        session.connect(address, port, route == null ? null : route::bindSocket);
+    }
+
+    @Override public void onJoined(String name, Difficulty difficulty) {
+        browser.stop();
+        browser = null;
+        // 客机仅本局跟随房主难度，不修改自己的单机偏好或声音开关。
+        this.difficulty = difficulty;
+        LinearLayout page = page();
+        page.addView(line(getString(R.string.battle_title, difficulty.getDisplayName()),
+                22, SECONDARY_TEXT), block(0));
+        page.addView(line(name, 30, ACCENT), block(14));
+        page.addView(line(getString(R.string.battle_wait_start), 18, FOREGROUND), block(20));
+        page.addView(line(getString(R.string.battle_rules), 16, SECONDARY_TEXT), block(12));
+        page.addView(button(R.string.battle_leave, false, this::finish), block(24));
+    }
+
+    @Override public void onReady(boolean ready) {
+        host.setReady(ready);
+    }
+
+    @Override public void onBattleStart() {
+        if (host != null) {
+            host.stopAdvertising();
+        }
+        startAt = SystemClock.uptimeMillis() + COUNTDOWN_MS;
+        LinearLayout page = page();
+        page.addView(line(getString(R.string.battle_countdown), 24, FOREGROUND), block(0));
+        count = line("", 72, ACCENT);
+        page.addView(count, block(10));
+        page.addView(line(getString(R.string.battle_rules), 16, SECONDARY_TEXT), block(16));
+        game = new BaseGame(this, difficulty, sound, (score, seconds) -> finished(score));
+        game.setScoreListener(score -> {
+            mine = score;
+            updateScores();
+            session.score(score);
+        });
+        game.setKeepScreenOn(true);
+        tickCountdown();
+    }
+
+    private void tickCountdown() {
+        long remaining = startAt - SystemClock.uptimeMillis();
+        if (remaining > 0) {
+            long seconds = (remaining + 999) / 1000;
+            count.setText(getString(R.string.battle_number, seconds));
+            main.postDelayed(countdown, remaining - (seconds - 1) * 1000);
+            return;
+        }
+        count = null;
+        LinearLayout field = new LinearLayout(this);
+        field.setOrientation(LinearLayout.VERTICAL);
+        field.addView(scoreboard(), block(0));
+        field.addView(game, new LinearLayout.LayoutParams(MATCH, 0, 1));
+        present(field);
+        playing = true;
+        if (resumed) {
+            game.resume();
+        }
+    }
+
+    @Override public void onOpponent(int score, boolean finished) {
+        opponent = score;
+        opponentDone = finished;
+        updateScores();
+    }
+
+    private void finished(int score) {
+        playing = false;
+        mine = score;
+        LinearLayout page = page();
+        page.addView(line(getString(opponentDone ? R.string.battle_settling : R.string.battle_wait_score),
+                25, FOREGROUND), block(0));
+        page.addView(scoreboard(), block(24));
+        if (!opponentDone) {
+            page.addView(line(getString(R.string.battle_locked), 16, SECONDARY_TEXT), block(16));
+        }
+        page.addView(button(R.string.battle_leave, false, this::finish), block(20));
+        // 房主若最后阵亡，finish 会同步回调 onResult，必须让结算页成为最后呈现的页面。
+        session.finish(score);
+    }
+
+    @Override public void onResult(int mine, int opponent) {
+        disconnect();
+        settled = true;
+        this.mine = mine;
+        this.opponent = opponent;
+        LinearLayout page = page();
+        int outcome = mine == opponent ? R.string.battle_draw
+                : mine > opponent ? R.string.battle_win : R.string.battle_lose;
+        page.addView(line(getString(R.string.battle_result, difficulty.getDisplayName()),
+                18, SECONDARY_TEXT), block(0));
+        page.addView(line(getString(outcome), 36, mine >= opponent ? ACCENT : RIVAL), block(12));
+        page.addView(scoreboard(), block(22));
+        addActions(page);
+    }
+
+    @Override public void onError(String code) {
+        if (browser != null) {
+            session = null;
+            browser.showError(switch (code) {
+                case "SPECTATE_ONLY" -> R.string.battle_spectate_only;
+                case "PLAYER_SLOT_TAKEN" -> R.string.battle_full;
+                case "VERSION_MISMATCH" -> R.string.room_wrong_version;
+                default -> R.string.room_join_failed;
+            });
+            return;
+        }
+        reset();
+        LinearLayout page = page();
+        page.addView(line(getString(R.string.battle_broken), 30, FOREGROUND), block(0));
+        int reason = "INVALID_MESSAGE".equals(code) ? R.string.battle_bad_score : R.string.battle_lost;
+        page.addView(line(getString(reason), 17, SECONDARY_TEXT), block(14));
+        addActions(page);
+    }
+
+    private void addActions(LinearLayout page) {
+        if (guest) {
+            page.addView(button(R.string.battle_find_another, true, () -> showBrowser("")), block(24));
+        } else {
+            page.addView(button(R.string.battle_again, true, this::showHost), block(24));
+        }
+        page.addView(button(R.string.main_menu, false, this::finish), block(6));
+    }
+
+    private LinearLayout page() {
+        LinearLayout content = openPage();
+        content.setGravity(Gravity.CENTER_VERTICAL);
+        return content;
+    }
+
+    private TextView line(String value, int size, int color) {
+        TextView text = text(value, size, color, color != SECONDARY_TEXT);
+        text.setGravity(Gravity.CENTER);
+        return text;
+    }
+
+    private LinearLayout scoreboard() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setBackground(panelBackground());
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(4), dp(6), dp(4), dp(6));
+        myScore = line("", 24, ACCENT);
+        otherScore = line("", 24, RIVAL);
+        otherLabel = line("", 14, SECONDARY_TEXT);
+        difference = line("", 15, FOREGROUND);
+        bar.addView(column(line(getString(R.string.battle_mine), 14, SECONDARY_TEXT), myScore),
+                new LinearLayout.LayoutParams(0, WRAP, 1));
+        bar.addView(difference, new LinearLayout.LayoutParams(0, WRAP, 1));
+        bar.addView(column(otherLabel, otherScore), new LinearLayout.LayoutParams(0, WRAP, 1));
+        updateScores();
+        return bar;
+    }
+
+    private LinearLayout column(TextView label, TextView score) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(label, block(0));
+        column.addView(score, block(0));
+        return column;
+    }
+
+    private void updateScores() {
+        if (myScore == null) {
+            return;
+        }
+        myScore.setText(getString(R.string.battle_number, mine));
+        otherScore.setText(getString(R.string.battle_number, opponent));
+        otherLabel.setText(opponentDone && !settled ? R.string.battle_other_done : R.string.battle_other);
+        difference.setText(mine == opponent ? getString(R.string.battle_even)
+                : getString(mine > opponent ? R.string.battle_ahead : R.string.battle_behind,
+                        Math.abs(mine - opponent)));
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (browser != null) {
+            browser.start();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (playing) {
+            game.resume();
+        }
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        if (game != null) {
+            game.pause();
+        }
+        super.onPause();
+    }
+
+    @Override protected void onStop() {
+        if (browser != null) {
+            browser.stop();
+            if (session != null) {
+                session.close();
+                session = null;
+            }
+        }
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        reset();
+        super.onDestroy();
+    }
+
+    private void disconnect() {
+        main.removeCallbacks(countdown);
+        count = null;
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        if (host != null) {
+            host.close();
+            host = null;
+        }
+        if (browser != null) {
+            browser.stop();
+            browser = null;
+        }
+    }
+
+    private void reset() {
+        disconnect();
+        if (game != null) {
+            game.release();
+            game = null;
+        }
+        mine = opponent = 0;
+        playing = opponentDone = settled = false;
+        myScore = otherScore = otherLabel = difference = null;
+    }
+}

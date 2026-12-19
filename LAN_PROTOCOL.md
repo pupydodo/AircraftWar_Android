@@ -1,6 +1,6 @@
 # 局域网房间协议 v1
 
-房主手机只在“开放房间”到退出或结算之间监听 TCP。游戏每局独立，端口由系统分配。房间在本地网络公开，采用明文传输，不提供身份验证或录像。仅在可信网络开房。
+房主手机只在开放观战或创建对战后监听 TCP，退出或结算时停止。游戏每局独立，端口由系统分配。房间在本地网络公开，采用明文传输，不提供身份验证或录像。仅在可信网络开房。
 
 ## 发现与连接
 
@@ -36,13 +36,31 @@
 
 [SpectateClient](app/src/main/java/edu/hitsz/network/SpectateClient.java) 解析消息并把回调投递到 Android 主线程。[SpectateView](app/src/main/java/edu/hitsz/application/SpectateView.java) 只用本机已有的贴图绘制，不能控制游戏或上传成绩。观众退出时关闭 TCP，房主更新人数。意外断线可重新加入仍在开放的房间。
 
-## 接入第二名玩家
+## 双人对战
 
-[LanRoom](app/src/main/java/edu/hitsz/network/lan/LanRoom.java) 已预留一个 `PLAYER` 席位。当前观战界面创建房间时传入 `null` 作为 `BattleHandler`，因此只接受观众。双人对战的计时、计分、胜负和页面仍由后续功能实现。
+[BattleActivity](app/src/main/java/edu/hitsz/application/BattleActivity.java) 复用 `HostRoom`、`RoomBrowser` 和局域网 TCP 传输。房主调用 [LanRoom.forBattle](app/src/main/java/edu/hitsz/network/lan/LanRoom.java)，传入实现 `LanRoom.BattleHandler` 的 [BattleSession](app/src/main/java/edu/hitsz/network/lan/BattleSession.java)。客机的 `BattleSession` 使用 `LanConnection.connect`。连接线程把消息按顺序送到主线程，两个游戏线程分别在本机执行 `Game.tick()` 和绘制。
 
-1. 对战页创建 `LanRoom` 时传入 `BattleHandler` 实现，复用房间发现与端口，无需另开监听器。
-2. 第二名玩家使用 `LanConnection.connect(...)`，在 `onOpen` 中执行 `peer.send(LanRoom.join(LanRoom.Role.PLAYER))`。等到 `JOINED` 再发送对战消息。
-3. 房主在 `onPlayerJoined(player)` 获取连接，在 `onPlayerMessage(player, message)` 接收以 `BATTLE_` 开头的消息，通过 `player.send(...)` 回传。回调只负责投递给对应线程，避免在连接线程阻塞或直接操作游戏对象。
-4. `onPlayerLeft()` 通知玩家离开并释放席位。对战处理器决定中途退出的判定规则。观战快照仍只发给观众。
+两种房间采用同一个 DNS-SD 服务类型和同一套版本、难度属性。对战服务名以 `AW1B-` 开头，例如 `AW1B-HARD-星河对决`。列表按前缀筛选，手动直连同样检查角色。对战房只接受一名对手。收到开始信号后，房主停止发布房间。
 
-观众发送业务消息或玩家尝试发送房间控制消息会收到 `FORBIDDEN`。其他错误码有 `SPECTATE_ONLY`、`PLAYER_SLOT_TAKEN`、`INVALID_ROLE`、`INVALID_MESSAGE`、`VERSION_MISMATCH`。可运行 [LanRoomTest](app/src/test/java/edu/hitsz/network/lan/LanRoomTest.java) 查看握手、角色隔离与玩家离开后重新加入的完整示例。
+### 从加入到结算
+
+下表按典型的一局列出消息。每行独立编码，两个方向的分数更新可以交错。房主难度来自 `JOINED`，双方各自倒数 3 秒。消息中的 `host` 和 `guest` 始终指房主和加入者。
+
+| 方向 | 消息示例 | 处理方式 |
+| --- | --- | --- |
+| 客机 → 房主 | `{"type":"JOIN","version":1,"role":"PLAYER"}` | 请求唯一的对手席位。 |
+| 房主 → 客机 | `{"type":"JOINED","version":1,"role":"PLAYER","name":"星河对决","difficulty":"HARD","status":"WAITING"}` | 客机采用房主难度，保留自己的声音设置。 |
+| 客机 → 房主 | `{"type":"BATTLE_READY"}` | 房主可以点击“开始对战”。 |
+| 房主 → 客机 | `{"type":"BATTLE_START"}` | 两端进入倒计时，随后各自开局。 |
+| 任一方 → 对手 | `{"type":"BATTLE_SCORE","score":120}` | 得分变化时更新对方的比分栏。 |
+| 房主 → 客机 | `{"type":"BATTLE_FINISH","score":140}` | 房主先结束，锁定 140 分并继续接收客机分数。 |
+| 客机 → 房主 | `{"type":"BATTLE_FINISH","score":180}` | 客机也结束，锁定 180 分。双方顺序可以互换。 |
+| 房主 → 客机 | `{"type":"BATTLE_RESULT","host":140,"guest":180}` | 客机核对两项锁定成绩。双方按本机视角显示胜负或平局，关闭连接。 |
+
+得分为非负的 32 位整数，必须单调不减，可以为零。只传累计分，不传血量、坐标、操作、画面或游戏时间。房主不代算客机得分，请在可信局域网使用。没有比赛时限，一方进入后台时只暂停自己的游戏。对手提前离开时，开局前可换人，开局后中断对战。分数回退、已结束后继续改分或结算数据矛盾会中断本局。握手和双方结束后的结果等待各限 10 秒，正常等待对手继续游戏没有倒计时。
+
+### 角色与错误
+
+- 观战房拒绝玩家时返回 `SPECTATE_ONLY`，对战房拒绝观众时返回 `BATTLE_ONLY`。已有对手时拒绝第三人并返回 `PLAYER_SLOT_TAKEN`。
+- 观众发送业务消息或玩家伪造房间控制消息会收到 `FORBIDDEN`。其他握手错误有 `INVALID_ROLE`、`INVALID_MESSAGE` 和 `VERSION_MISMATCH`。
+- [LanRoomTest](app/src/test/java/edu/hitsz/network/lan/LanRoomTest.java) 验证握手与角色隔离。[BattleSessionTest](app/src/test/java/edu/hitsz/network/lan/BattleSessionTest.java) 通过真实 TCP 回环检查分数消息、双方结束顺序、平局、断线和重新入座。

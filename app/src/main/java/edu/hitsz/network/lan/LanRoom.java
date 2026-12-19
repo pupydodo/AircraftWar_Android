@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -24,7 +25,7 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
     public enum Role { SPECTATOR, PLAYER }
 
     /**
-     * 预留的第二名玩家席位。传 null 时房间只接受观战。
+     * 第二名玩家席位。传 null 时房间只接受观战。
      * 回调按顺序执行，处理器应把业务消息投递到游戏线程，不能阻塞连接。
      */
     public interface BattleHandler {
@@ -39,6 +40,7 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
     private final Difficulty difficulty;
     private final IntConsumer onViewers;
     private final BattleHandler battle;
+    private final boolean battleOnly;
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
     private final Map<LanConnection, ScheduledFuture<?>> pending = new HashMap<>();
     private final Set<LanConnection> viewers = new HashSet<>();
@@ -50,6 +52,18 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
     /** 在后台线程打开端口。onViewers 从连接线程通知人数变化。 */
     public LanRoom(List<? extends InetAddress> addresses, String name, Difficulty difficulty,
                    IntConsumer onViewers, BattleHandler battle) throws IOException {
+        this(addresses, name, difficulty, onViewers, battle, false);
+    }
+
+    /** 对战局只接受一名玩家，不发布画面，也不会让误用直连的观众停在等待页。 */
+    public static LanRoom forBattle(List<? extends InetAddress> addresses, String name,
+                                    Difficulty difficulty, BattleHandler battle) throws IOException {
+        return new LanRoom(addresses, name, difficulty, ignored -> {},
+                Objects.requireNonNull(battle), true);
+    }
+
+    private LanRoom(List<? extends InetAddress> addresses, String name, Difficulty difficulty,
+                    IntConsumer onViewers, BattleHandler battle, boolean battleOnly) throws IOException {
         if (addresses.isEmpty()) {
             throw new IOException("No local network");
         }
@@ -58,6 +72,7 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
         this.difficulty = difficulty;
         this.onViewers = onViewers;
         this.battle = battle;
+        this.battleOnly = battleOnly;
         timer.setRemoveOnCancelPolicy(true);
         server = new LanServer(addresses.size() == 1 ? addresses.get(0) : null, this);
     }
@@ -130,6 +145,10 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
         }
         String role = request.optString("role");
         if (Role.SPECTATOR.name().equals(role)) {
+            if (battleOnly) {
+                reject(peer, "BATTLE_ONLY");
+                return;
+            }
             viewers.add(peer);
             peer.send(welcome(role));
             if (latest != null) {

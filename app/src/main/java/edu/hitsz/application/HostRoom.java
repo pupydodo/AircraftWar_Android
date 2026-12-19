@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import edu.hitsz.aircraftwar.R;
+import edu.hitsz.network.lan.BattleSession;
 import edu.hitsz.network.lan.LanAddresses;
 import edu.hitsz.network.lan.LanDiscovery;
 import edu.hitsz.network.lan.LanRoom;
@@ -31,10 +32,10 @@ import static edu.hitsz.application.AircraftWarActivity.FOREGROUND;
 import static edu.hitsz.application.AircraftWarActivity.MATCH;
 import static edu.hitsz.application.AircraftWarActivity.SECONDARY_TEXT;
 
-/** 房主页面和一局游戏的生命周期。后台线程依次执行开房、编码、暂停和结束。 */
+/** 观战和对战共用的房主页面。后台线程负责开房和关闭，仅观战模式发布画面。 */
 final class HostRoom {
     private static final Object FRAME = new Object();
-    private final GameActivity owner;
+    private final AircraftWarActivity owner;
     private final Difficulty difficulty;
     private final Runnable start;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -42,6 +43,9 @@ final class HostRoom {
     private final SharedPreferences settings;
     private LanDiscovery discovery;
     private LanRoom room;
+    private BattleSession battle;
+    private Button startButton;
+    private boolean ready;
     private TextView status;
     private String name;
     private String address;
@@ -49,7 +53,7 @@ final class HostRoom {
     private BaseGame gameView;
     private volatile boolean closed;
 
-    HostRoom(GameActivity owner, Difficulty difficulty, Runnable start) {
+    HostRoom(AircraftWarActivity owner, Difficulty difficulty, Runnable start) {
         this.owner = owner;
         this.difficulty = difficulty;
         this.start = start;
@@ -60,6 +64,12 @@ final class HostRoom {
     }
 
     void open() {
+        open(null, null);
+    }
+
+    /** 观战与对战共用房间命名、动态端口、热点地址和服务发布。 */
+    void open(BattleSession battle, Runnable join) {
+        this.battle = battle;
         LinearLayout content = page();
         content.addView(owner.text(owner.getString(R.string.room_name), 16, SECONDARY_TEXT, true),
                 owner.block(26));
@@ -72,9 +82,11 @@ final class HostRoom {
         input.setText(settings.getString("lanName", owner.getString(R.string.room_default,
                 String.valueOf(ThreadLocalRandom.current().nextInt(1000, 10000)))));
         content.addView(input, owner.block(6));
-        TextView hint = owner.text(owner.getString(R.string.room_hint), 16, SECONDARY_TEXT, false);
+        int hintId = battle == null ? R.string.room_hint : R.string.battle_hint;
+        TextView hint = owner.text(owner.getString(hintId), 16, SECONDARY_TEXT, false);
         content.addView(hint, owner.block(14));
-        Button host = owner.button(R.string.room_open, true);
+        Button host = owner.button(battle == null ? R.string.room_open : R.string.battle_create, true);
+        Button browse = join == null ? null : owner.button(R.string.browser_join_battle, false, join);
         host.setOnClickListener(view -> {
             name = input.getText().toString().trim();
             if (name.isEmpty()) {
@@ -88,18 +100,26 @@ final class HostRoom {
             settings.edit().putString("lanName", name).apply();
             input.setEnabled(false);
             host.setEnabled(false);
+            if (browse != null) {
+                browse.setEnabled(false);
+            }
             host.setText(R.string.room_connecting);
             worker.post(() -> {
                 try {
                     List<Inet4Address> addresses = LanAddresses.ipv4(owner);
-                    room = new LanRoom(addresses, name, difficulty,
-                            count -> main.post(() -> updateViewers(count)), null);
+                    room = battle == null
+                            ? new LanRoom(addresses, name, difficulty,
+                                    count -> main.post(() -> updateViewers(count)), null)
+                            : LanRoom.forBattle(addresses, name, difficulty, battle);
                     main.post(() -> showLobby(addresses));
                 } catch (IOException | SecurityException error) {
                     main.post(() -> {
                         if (!closed) {
                             input.setEnabled(true);
                             host.setEnabled(true);
+                            if (browse != null) {
+                                browse.setEnabled(true);
+                            }
                             host.setText(R.string.room_retry);
                             hint.setText(R.string.room_create_failed);
                         }
@@ -108,14 +128,18 @@ final class HostRoom {
             });
         });
         content.addView(host, owner.block(22));
+        if (browse != null) {
+            content.addView(browse, owner.block(6));
+        }
         content.addView(owner.button(R.string.main_menu, false, owner::finish), owner.block(6));
     }
 
     private LinearLayout page() {
         LinearLayout content = owner.openPage();
         content.setGravity(Gravity.CENTER_VERTICAL);
-        content.addView(line(owner.getString(R.string.host_title, difficulty.getDisplayName()), 26,
-                FOREGROUND), owner.block(0));
+        int title = battle == null ? R.string.host_title : R.string.battle_title;
+        content.addView(line(owner.getString(title, difficulty.getDisplayName()), 26, FOREGROUND),
+                owner.block(0));
         return content;
     }
 
@@ -138,7 +162,6 @@ final class HostRoom {
         panel.addView(title, owner.block(0));
         status = line("", 16, FOREGROUND);
         panel.addView(status, owner.block(6));
-        updateViewers(viewers);
         panel.addView(line(owner.getString(R.string.room_address), 14, SECONDARY_TEXT), owner.block(18));
         for (Inet4Address ip : addresses) {
             String endpoint = ip.getHostAddress() + ":" + room.port();
@@ -150,19 +173,46 @@ final class HostRoom {
             panel.addView(value, owner.block(4));
         }
         content.addView(panel, owner.block(20));
-        TextView tip = line(owner.getString(R.string.room_public), 15, SECONDARY_TEXT);
+        int message = battle == null ? R.string.room_public : R.string.battle_public;
+        TextView tip = line(owner.getString(message), 15, SECONDARY_TEXT);
         content.addView(tip, owner.block(16));
-        content.addView(owner.button(R.string.start_game, true, start), owner.block(20));
+        startButton = owner.button(battle == null ? R.string.start_game : R.string.battle_start,
+                true, start);
+        if (battle == null) {
+            updateViewers(viewers);
+        } else {
+            setReady(ready);
+        }
+        content.addView(startButton, owner.block(20));
         content.addView(owner.button(R.string.main_menu, false, owner::finish), owner.block(6));
 
         // 即使所在网络禁用组播，也可通过上方的 IP 和端口直连。
-        discovery = new LanDiscovery(owner);
+        discovery = new LanDiscovery(owner, battle == null
+                ? LanDiscovery.Mode.SPECTATE : LanDiscovery.Mode.BATTLE);
         discovery.advertise(name, difficulty, room.port(), registered -> {
             name = registered;
             title.setText(name);
             room.rename(name);
-            updateViewers(viewers);
+            if (battle == null) {
+                updateViewers(viewers);
+            }
         }, () -> tip.setText(R.string.room_manual_only));
+    }
+
+    void setReady(boolean ready) {
+        this.ready = ready;
+        if (!closed && startButton != null) {
+            startButton.setEnabled(ready);
+            status.setText(ready ? R.string.battle_ready : R.string.battle_waiting);
+            status.setTextColor(ready ? ACCENT : FOREGROUND);
+        }
+    }
+
+    void stopAdvertising() {
+        if (discovery != null) {
+            discovery.close();
+            discovery = null;
+        }
     }
 
     void showGame(BaseGame game) {
@@ -225,9 +275,7 @@ final class HostRoom {
     private void finish(Runnable action) {
         if (!closed) {
             closed = true;
-            if (discovery != null) {
-                discovery.close();
-            }
+            stopAdvertising();
             // 让最后一帧先于 END 发出。开房时按返回也能等端口绑定完成后关闭它。
             worker.post(action);
             worker.getLooper().quitSafely();

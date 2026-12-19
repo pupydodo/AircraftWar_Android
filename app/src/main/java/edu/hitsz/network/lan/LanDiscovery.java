@@ -24,12 +24,42 @@ import edu.hitsz.application.Difficulty;
 /** 每次开房或进入房间列表使用一个实例。公开方法和界面回调都在主线程执行。 */
 public final class LanDiscovery implements AutoCloseable {
     private static final String TYPE = "_aircraftwar._tcp.";
-    private static final String PREFIX = "AW" + LanRoom.VERSION;
     private static final int RESOLVE_TIMEOUT_MS = 7000;
+
+    /** 发现时可能读不到 TXT，在实例名前缀中区分房间用途，保留原观战房名称。 */
+    public enum Mode {
+        SPECTATE(""), BATTLE("B");
+
+        private final String tag;
+
+        Mode(String suffix) {
+            tag = "AW" + LanRoom.VERSION + suffix;
+        }
+
+        String prefix(Difficulty difficulty) {
+            return tag + "-" + difficulty.name() + "-";
+        }
+
+        Room parse(String name, Network network) {
+            if (name == null) {
+                return null;
+            }
+            String[] parts = name.split("-", 3);
+            if (parts.length != 3 || !tag.equals(parts[0]) || parts[2].trim().isEmpty()) {
+                return null;
+            }
+            try {
+                return new Room(parts[2], Difficulty.valueOf(parts[1]), LanRoom.VERSION, network);
+            } catch (IllegalArgumentException unknownMode) {
+                return null;
+            }
+        }
+    }
 
     /** 热点下游或 API 33 以下没有可绑定的 Network。 */
     public record Room(String name, Difficulty difficulty, int version, Network network) {}
 
+    private final Mode mode;
     private final NsdManager nsd;
     private final ConnectivityManager connectivity;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -40,6 +70,11 @@ public final class LanDiscovery implements AutoCloseable {
     private boolean closed;
 
     public LanDiscovery(Context context) {
+        this(context, Mode.SPECTATE);
+    }
+
+    public LanDiscovery(Context context, Mode mode) {
+        this.mode = mode;
         Context app = context.getApplicationContext();
         nsd = app.getSystemService(NsdManager.class);
         connectivity = app.getSystemService(ConnectivityManager.class);
@@ -55,8 +90,7 @@ public final class LanDiscovery implements AutoCloseable {
             onError.run();
             return;
         }
-        // 发现阶段不一定能读到 TXT，实例名携带版本和难度，解析时再与 TXT 核对。
-        String prefix = PREFIX + "-" + difficulty.name() + "-";
+        String prefix = mode.prefix(difficulty);
         NsdServiceInfo service = new NsdServiceInfo();
         service.setServiceName(prefix + displayName(roomName));
         service.setServiceType(TYPE);
@@ -143,7 +177,8 @@ public final class LanDiscovery implements AutoCloseable {
                 if (browser != this) {
                     return;
                 }
-                Room room = roomFrom(info);
+                Network network = Build.VERSION.SDK_INT >= 33 ? info.getNetwork() : null;
+                Room room = mode.parse(info.getServiceName(), network);
                 if (room == null || (found && !localNetwork(room.network()))) {
                     return;
                 }
@@ -165,23 +200,6 @@ public final class LanDiscovery implements AutoCloseable {
         } catch (IllegalArgumentException | IllegalStateException | SecurityException error) {
             stopBrowsing();
             onError.run();
-        }
-    }
-
-    private static Room roomFrom(NsdServiceInfo info) {
-        String name = info.getServiceName();
-        if (name == null) {
-            return null;
-        }
-        String[] parts = name.split("-", 3);
-        if (parts.length != 3 || !PREFIX.equals(parts[0]) || parts[2].trim().isEmpty()) {
-            return null;
-        }
-        Network network = Build.VERSION.SDK_INT >= 33 ? info.getNetwork() : null;
-        try {
-            return new Room(parts[2], Difficulty.valueOf(parts[1]), LanRoom.VERSION, network);
-        } catch (IllegalArgumentException unknownMode) {
-            return null;
         }
     }
 

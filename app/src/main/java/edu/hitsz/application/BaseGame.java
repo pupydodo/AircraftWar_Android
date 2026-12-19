@@ -14,6 +14,7 @@ import android.view.ViewConfiguration;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 import edu.hitsz.aircraftwar.R;
 import edu.hitsz.application.GameRenderer.Viewport;
@@ -38,6 +39,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final GameRenderer renderer;
     private volatile Consumer<GameSnapshot> onFrame;
+    private IntConsumer scoreListener;
+    private int reportedScore;
     private int streamTicks;
     private long snapshotSeq;
     private final Queue<DragDelta> pendingDrags = new ConcurrentLinkedQueue<>();
@@ -96,6 +99,11 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
 
     void stopSharing() {
         onFrame = null;
+    }
+
+    /** 对战开始前设置。只投递发生过变化的分数，阵亡帧由结束回调一次性上报。 */
+    void setScoreListener(IntConsumer listener) {
+        scoreListener = listener;
     }
 
     public void release() {
@@ -186,6 +194,15 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             if (capture != null && (streamTicks++ % SNAPSHOT_INTERVAL == 0 || gameOver)) {
                 capture.accept(GameSnapshot.capture(++snapshotSeq, backgroundOffset, game));
             }
+            if (!gameOver && scoreListener != null && reportedScore != game.getScore()) {
+                int score = game.getScore();
+                reportedScore = score;
+                ui.post(() -> {
+                    if (!released) {
+                        scoreListener.accept(score);
+                    }
+                });
+            }
 
             if (gameOver) {
                 finished = true;
@@ -230,7 +247,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             return;
         }
         try {
-            renderer.draw(canvas, frameViewport, game, backgroundOffset);
+            renderer.draw(canvas, frameViewport, game, backgroundOffset, scoreListener != null);
         } finally {
             holder.unlockCanvasAndPost(canvas);
         }

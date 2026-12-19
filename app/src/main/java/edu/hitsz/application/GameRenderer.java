@@ -55,10 +55,14 @@ final class GameRenderer {
 
     /** 直接读取本局对象，普通单机模式不需要构造快照。 */
     void draw(Canvas canvas, Viewport viewport, Game game, int backgroundOffset) {
+        draw(canvas, viewport, game, backgroundOffset, false);
+    }
+
+    void draw(Canvas canvas, Viewport viewport, Game game, int backgroundOffset, boolean scoreInHeader) {
         begin(canvas, viewport, backgroundOffset);
         GameSnapshot.inDrawingOrder(game, object -> drawObject(canvas, object.getSprite(),
                 object.getLocationX(), object.getLocationY()));
-        finish(canvas, game.getScore(), game.getHero().getHp());
+        finish(canvas, game.getScore(), game.getHero().getHp(), scoreInHeader);
     }
 
     void draw(Canvas canvas, Viewport viewport, GameSnapshot frame) {
@@ -66,7 +70,7 @@ final class GameRenderer {
         for (GameSnapshot.Item item : frame.objects()) {
             drawObject(canvas, item.sprite(), item.x(), item.y());
         }
-        finish(canvas, frame.score(), frame.hp());
+        finish(canvas, frame.score(), frame.hp(), false);
     }
 
     private void begin(Canvas canvas, Viewport viewport, int backgroundOffset) {
@@ -79,9 +83,11 @@ final class GameRenderer {
         drawBackground(canvas, backgroundOffset);
     }
 
-    private void finish(Canvas canvas, int score, int hp) {
-        canvas.drawText(resources.getString(R.string.game_hud_score, score), 14, 31, hudPaint);
-        canvas.drawText(resources.getString(R.string.game_hud_life, hp), 14, 60, hudPaint);
+    private void finish(Canvas canvas, int score, int hp, boolean scoreInHeader) {
+        if (!scoreInHeader) {
+            canvas.drawText(resources.getString(R.string.game_hud_score, score), 14, 31, hudPaint);
+        }
+        canvas.drawText(resources.getString(R.string.game_hud_life, hp), 14, scoreInHeader ? 31 : 60, hudPaint);
         canvas.restore();
     }
 

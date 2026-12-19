@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_join_battle">加入对战</string>
+    <string name="browser_battle_only">这是双人对战房间，请从双人对战入口加入。</string>
+</resources>

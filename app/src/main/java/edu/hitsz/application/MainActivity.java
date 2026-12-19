@@ -116,6 +116,8 @@ public final class MainActivity extends AircraftWarActivity {
         content.addView(audio, block(10));
 
         content.addView(button(R.string.start_game, true, this::startGame), block(16));
+        content.addView(button(R.string.battle_menu, false,
+                () -> openLan(BattleActivity.newIntent(this, difficulty, soundEnabled))), block(6));
         LinearLayout rooms = new LinearLayout(this);
         rooms.addView(button(R.string.host_room, false,
                 () -> openLan(GameActivity.hostIntent(this, difficulty, soundEnabled))),
