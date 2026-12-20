@@ -9,6 +9,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import edu.hitsz.application.BattleState;
 import edu.hitsz.application.Difficulty;
@@ -19,22 +20,31 @@ import edu.hitsz.application.Game;
  * 在同一个串行执行器上处理（Android 使用主线程），无需跨线程访问游戏对象。
  */
 public final class BattleSession implements LanRoom.BattleHandler, LanConnection.Listener, AutoCloseable {
+    public static final int COUNTDOWN_SECONDS = 3;
+
     public interface Listener {
         void onJoined(String name, Difficulty difficulty);
         void onReady(boolean ready);
-        void onBattleStart();
+        void onBattleStart(int seconds);
+        void onTimeChanged(int seconds);
+        BattleState freezeGame();
         void onOpponent(BattleState state);
-        void onResult(int mine, int opponent);
+        void onResult(BattleState mine, BattleState opponent, boolean timedOut);
         void onError(String code);
     }
 
-    private enum Phase { LOBBY, READY, PLAYING, CLOSED }
+    private enum Phase { LOBBY, READY, PLAYING, STOPPING, CLOSED }
 
+    private final LongSupplier nowMillis;
+    private ScheduledFuture<?> clock;
+    private long endsAt;
+    private int remaining;
     private final boolean host;
     private final Executor events;
     private final Listener listener;
     private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
     private ScheduledFuture<?> deadline;
+    private int deadlineGeneration;
     private Phase phase = Phase.LOBBY;
     private LanConnection peer;
     private BattleState mine;
@@ -42,6 +52,11 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     private ScheduledFuture<?> refresh;
 
     public BattleSession(boolean host, Executor events, Listener listener) {
+        this(host, events, listener, () -> TimeUnit.NANOSECONDS.toMillis(System.nanoTime()));
+    }
+
+    BattleSession(boolean host, Executor events, Listener listener, LongSupplier nowMillis) {
+        this.nowMillis = nowMillis;
         this.host = host;
         this.events = events;
         this.listener = listener;
@@ -96,7 +111,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
 
     @Override public void onPlayerLeft() {
         events.execute(() -> {
-            if (phase == Phase.PLAYING) {
+            if (phase == Phase.PLAYING || phase == Phase.STOPPING) {
                 fail("DISCONNECTED");
             } else if (phase != Phase.CLOSED) {
                 cancelDeadline();
@@ -127,24 +142,39 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
                 invalid();
             }
         } else if (phase == Phase.READY && !host && "BATTLE_START".equals(type)) {
-            phase = Phase.PLAYING;
-            listener.onBattleStart();
-        } else if (phase == Phase.PLAYING) {
-            switch (type) {
-                case "BATTLE_STATE" -> updateOpponent(message);
-                case "BATTLE_RESULT" -> {
-                    // 只接受房主发出的、和双方已经锁定的成绩完全一致的结算。
-                    if (!host && bothDead()
-                            && Integer.valueOf(mine.score()).equals(message.opt("guest"))
-                            && Integer.valueOf(opponent.score()).equals(message.opt("host"))) {
-                        close();
-                        listener.onResult(mine.score(), opponent.score());
-                    } else {
-                        invalid();
-                    }
-                }
-                default -> invalid();
+            if (message.opt("duration") instanceof Integer seconds && validDuration(seconds)) {
+                begin(seconds);
+            } else {
+                invalid();
             }
+        } else if (phase == Phase.PLAYING || phase == Phase.STOPPING) {
+            receiveBattle(type, message);
+        } else {
+            invalid();
+        }
+    }
+
+    /** TCP 保证同一方向消息有序。房主收到确认前，还要接收客机在途的最后几帧。 */
+    private void receiveBattle(String type, JSONObject message) {
+        boolean stopping = phase == Phase.STOPPING;
+        if ("BATTLE_STATE".equals(type) && (host || !stopping)) {
+            updateOpponent(message);
+        } else if (!host && !stopping && "BATTLE_CLOCK".equals(type)
+                && message.opt("remaining") instanceof Integer seconds
+                && seconds > 0 && seconds < remaining) {
+            remaining = seconds;
+            listener.onTimeChanged(seconds);
+            expectReply(peer);
+        } else if (!host && !stopping && "BATTLE_STOP".equals(type)) {
+            stopAtLimit();
+        } else if (host && stopping && "BATTLE_STOPPED".equals(type) && opponent != null) {
+            publishResult();
+        } else if (!host && "BATTLE_RESULT".equals(type) && (stopping || bothDead())
+                && opponent != null && Integer.valueOf(mine.score()).equals(message.opt("guest"))
+                && Integer.valueOf(opponent.score()).equals(message.opt("host"))
+                && endReason().equals(message.opt("reason"))) {
+            close();
+            listener.onResult(mine, opponent, stopping);
         } else {
             invalid();
         }
@@ -174,11 +204,73 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
         listener.onJoined(name, difficulty);
     }
 
-    public void start() {
-        if (host && phase == Phase.READY) {
-            phase = Phase.PLAYING;
-            peer.send("{\"type\":\"BATTLE_START\"}");
-            listener.onBattleStart();
+    private static boolean validDuration(int seconds) {
+        return seconds == 60 || seconds == 120 || seconds == 180;
+    }
+
+    public void start(int seconds) {
+        if (host && phase == Phase.READY && validDuration(seconds)) {
+            peer.send(new JSONObject(Map.of("type", "BATTLE_START", "duration", seconds)).toString());
+            begin(seconds);
+        }
+    }
+
+    /** 预备倒数不计入比赛。仅房主安排计时任务，客机等待房主广播。 */
+    private void begin(int seconds) {
+        phase = Phase.PLAYING;
+        remaining = seconds;
+        if (host) {
+            endsAt = nowMillis.getAsLong() + (COUNTDOWN_SECONDS + seconds) * 1000L;
+            clock = timer.scheduleAtFixedRate(() -> events.execute(this::tickClock),
+                    COUNTDOWN_SECONDS + 1, 1, TimeUnit.SECONDS);
+        } else {
+            expectReply(peer);
+        }
+        listener.onBattleStart(seconds);
+    }
+
+    /** 串行执行器上按单调时钟重新计算余秒，调度延迟时直接跳到正确的时间。 */
+    void tickClock() {
+        if (!host || phase != Phase.PLAYING) {
+            return;
+        }
+        long left = endsAt - nowMillis.getAsLong();
+        if (left <= 0) {
+            stopAtLimit();
+            return;
+        }
+        int seconds = (int) ((left + 999) / 1000);
+        if (seconds < remaining) {
+            remaining = seconds;
+            peer.send(new JSONObject(Map.of("type", "BATTLE_CLOCK", "remaining", seconds)).toString());
+            listener.onTimeChanged(seconds);
+        }
+    }
+
+    /** 先阻止迟到的游戏回调，再取停机后的最终帧。已阵亡玩家的分数保持锁定。 */
+    private void stopAtLimit() {
+        phase = Phase.STOPPING;
+        cancelClock();
+        cancelRefresh();
+        listener.onTimeChanged(0);
+        BattleState lastFrame = listener.freezeGame();
+        if (mine == null || (!mine.dead() && !mine.equals(lastFrame))) {
+            if (mine != null && lastFrame.score() < mine.score()) {
+                fail("INVALID_MESSAGE");
+                return;
+            }
+            mine = lastFrame;
+            sendState();
+        }
+        // 两端都先发送最终变化，再发停止信号或确认，房主收到确认才结算。
+        peer.send(host ? "{\"type\":\"BATTLE_STOP\"}" : "{\"type\":\"BATTLE_STOPPED\"}");
+        expectReply(peer);
+    }
+
+    private void cancelClock() {
+        if (clock != null) {
+            clock.cancel(false);
+            clock = null;
         }
     }
 
@@ -243,28 +335,40 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
             return;
         }
         if (host) {
-            // finish 保证最后的分数和结果按序写完。随后关闭房间不会清空这个队列。
-            peer.finish(new JSONObject(Map.of("type", "BATTLE_RESULT",
-                    "host", mine.score(), "guest", opponent.score())).toString());
-            peer = null;
-            close();
-            listener.onResult(mine.score(), opponent.score());
+            publishResult();
         } else {
             expectReply(peer);
         }
     }
 
-    /** 握手和双方结束后的结算有超时，正常等待对手游戏结束不设时限。 */
+    private String endReason() {
+        return phase == Phase.STOPPING ? "TIME_UP" : "BOTH_DEAD";
+    }
+
+    /** 只有房主可以发布结果。finish 保证最终状态和结果按顺序写出。 */
+    private void publishResult() {
+        boolean timedOut = phase == Phase.STOPPING;
+        peer.finish(new JSONObject(Map.of("type", "BATTLE_RESULT", "reason", endReason(),
+                "host", mine.score(), "guest", opponent.score())).toString());
+        peer = null;
+        close();
+        listener.onResult(mine, opponent, timedOut);
+    }
+
+    /** 握手、客机等待时钟、双方等待最终确认或结果时，均限制等待时间。 */
     private void expectReply(LanConnection connection) {
         cancelDeadline();
+        int generation = deadlineGeneration;
         deadline = timer.schedule(() -> events.execute(() -> {
-            if (peer == connection && (phase == Phase.LOBBY || bothDead())) {
+            if (peer == connection && generation == deadlineGeneration) {
                 connection.close();
             }
         }), 10, TimeUnit.SECONDS);
     }
 
     private void cancelDeadline() {
+        // 已投递到主线程的旧超时任务不能关闭刚收到新时钟的连接。
+        deadlineGeneration++;
         if (deadline != null) {
             deadline.cancel(false);
             deadline = null;
@@ -272,7 +376,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     }
 
     private void invalid() {
-        if (host && phase != Phase.PLAYING) {
+        if (host && (phase == Phase.LOBBY || phase == Phase.READY)) {
             peer.close();
         } else {
             fail("INVALID_MESSAGE");
@@ -290,6 +394,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
         phase = Phase.CLOSED;
         cancelDeadline();
         cancelRefresh();
+        cancelClock();
         timer.shutdownNow();
         if (peer != null) {
             peer.close();

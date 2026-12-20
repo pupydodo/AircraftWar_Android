@@ -37,6 +37,7 @@ public class BattleSessionTest {
     private final ExecutorService ui = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new LinkedBlockingQueue<>(), new ThreadPoolExecutor.DiscardPolicy());
     private final List<BattleSession> sessions = new ArrayList<>();
+    private long now;
     private final Player host = new Player(true);
     private LanRoom room;
 
@@ -55,6 +56,97 @@ public class BattleSessionTest {
             }
             ui.shutdown();
         }
+    }
+
+    /** 用可控单调时钟跨过整局，消息仍通过真实 TCP 传递。 */
+    private void advanceTo(int seconds) throws Exception {
+        runOnUi(() -> {
+            now = seconds * 1000L;
+            host.session.tickClock();
+        });
+    }
+
+    @Test
+    public void hostClockExcludesCountdownAndCollectsBothLastFrames() throws Exception {
+        Player guest = join();
+        runOnUi(() -> host.session.start(60));
+        host.expect("START");
+        guest.expect("START");
+        assertEquals(60, guest.duration);
+        advanceTo(3);
+        advanceTo(4);
+        host.expect("TIME 59");
+        guest.expect("TIME 59");
+        advanceTo(62);
+        host.expect("TIME 1");
+        guest.expect("TIME 1");
+        runOnUi(() -> {
+            host.session.update(new BattleState(10, 240));
+            guest.session.update(new BattleState(20, 170));
+            host.finalFrame = new BattleState(40, 210);
+            guest.finalFrame = new BattleState(30, 200);
+        });
+        host.expect("STATE 20 170");
+        guest.expect("STATE 10 240");
+        advanceTo(63);
+        host.expect("TIME 0");
+        guest.expect("STATE 40 210");
+        guest.expect("TIME 0");
+        host.expect("STATE 30 200");
+        host.expect("TIME_UP 40 30");
+        guest.expect("TIME_UP 30 40");
+    }
+
+    @Test
+    public void deadPlayerKeepsLockedScoreAndReceivesClockUntilDraw() throws Exception {
+        Player guest = join();
+        runOnUi(() -> host.session.start(180));
+        host.expect("START");
+        guest.expect("START");
+        assertEquals(180, guest.duration);
+        runOnUi(() -> {
+            host.session.update(new BattleState(20, 0));
+            host.finalFrame = new BattleState(999, 300);
+            guest.finalFrame = new BattleState(20, 100);
+        });
+        guest.expect("STATE 20 0");
+        advanceTo(182);
+        host.expect("TIME 1");
+        guest.expect("TIME 1");
+        advanceTo(183);
+        host.expect("TIME 0");
+        guest.expect("TIME 0");
+        host.expect("STATE 20 100");
+        host.expect("TIME_UP 20 20");
+        guest.expect("TIME_UP 20 20");
+    }
+
+    @Test
+    public void disconnectBeforeStopAcknowledgementDoesNotAwardVictory() throws Exception {
+        try (Socket player = new Socket(LOCAL, room.port())) {
+            BufferedReader input = ready(player);
+            runOnUi(() -> host.session.start(120));
+            host.expect("START");
+            assertEquals(120, receive(input, "BATTLE_START").getInt("duration"));
+            advanceTo(123);
+            host.expect("TIME 0");
+            receive(input, "BATTLE_STATE");
+            receive(input, "BATTLE_STOP");
+        }
+        host.expect("ERROR DISCONNECTED");
+    }
+
+    @Test
+    public void guestDyingDuringStopStillSendsFinalScoreBeforeAcknowledgement() throws Exception {
+        Player guest = start();
+        runOnUi(() -> guest.finalFrame = new BattleState(90, 0));
+        advanceTo(123);
+        host.expect("TIME 0");
+        guest.expect("STATE 0 300");
+        guest.expect("TIME 0");
+        host.expect("STATE 90 0");
+        host.expect("TIME_UP 0 90");
+        guest.expect("TIME_UP 90 0");
     }
 
     @Test
@@ -78,7 +170,7 @@ public class BattleSessionTest {
     public void unchangedStateIsRefreshedUntilDeathAndCannotBeRevived() throws Exception {
         try (Socket player = new Socket(LOCAL, room.port())) {
             BufferedReader input = ready(player);
-            runOnUi(host.session::start);
+            runOnUi(() -> host.session.start(120));
             host.expect("START");
             receive(input, "BATTLE_START");
             runOnUi(() -> host.session.update(new BattleState(0, 250)));
@@ -100,7 +192,7 @@ public class BattleSessionTest {
     public void legacyPlayerCannotTakeTheSeat() throws Exception {
         try (Socket old = new Socket(LOCAL, room.port())) {
             BufferedReader input = reader(old);
-            send(old, "{\"type\":\"JOIN\",\"role\":\"PLAYER\",\"version\":1}");
+            send(old, "{\"type\":\"JOIN\",\"role\":\"PLAYER\",\"version\":2}");
             assertEquals("VERSION_MISMATCH", receive(input, "ERROR").getString("code"));
             assertNull(input.readLine());
         }
@@ -111,7 +203,7 @@ public class BattleSessionTest {
     public void deathWithPositiveHpIsRejected() throws Exception {
         try (Socket player = new Socket(LOCAL, room.port())) {
             BufferedReader input = ready(player);
-            runOnUi(host.session::start);
+            runOnUi(() -> host.session.start(120));
             host.expect("START");
             receive(input, "BATTLE_START");
             send(player, "{\"type\":\"BATTLE_STATE\",\"score\":0,\"hp\":20,\"status\":\"DEAD\"}");
@@ -124,7 +216,7 @@ public class BattleSessionTest {
     public void remotePlayerCannotReviveAfterDeath() throws Exception {
         try (Socket player = new Socket(LOCAL, room.port())) {
             BufferedReader input = ready(player);
-            runOnUi(host.session::start);
+            runOnUi(() -> host.session.start(120));
             host.expect("START");
             receive(input, "BATTLE_START");
             send(player, "{\"type\":\"BATTLE_STATE\",\"score\":0,\"hp\":0,\"status\":\"DEAD\"}");
@@ -195,7 +287,7 @@ public class BattleSessionTest {
             BufferedReader input = ready(player);
             expectRejection(SPECTATOR, "BATTLE_ONLY");
             expectRejection(PLAYER, "PLAYER_SLOT_TAKEN");
-            runOnUi(host.session::start);
+            runOnUi(() -> host.session.start(120));
             host.expect("START");
             receive(input, "BATTLE_START");
             runOnUi(() -> {
@@ -217,7 +309,8 @@ public class BattleSessionTest {
             host.expect("STATE 10 0");
             host.expect("RESULT 20 10");
             JSONObject result = receive(input, "BATTLE_RESULT");
-            assertEquals(3, result.length());
+            assertEquals(4, result.length());
+            assertEquals("BOTH_DEAD", result.getString("reason"));
             assertEquals(20, result.getInt("host"));
             assertEquals(10, result.getInt("guest"));
         }
@@ -227,7 +320,7 @@ public class BattleSessionTest {
     public void aLowerFinalScoreCannotReplaceTheLastLiveScore() throws Exception {
         try (Socket player = new Socket(LOCAL, room.port())) {
             BufferedReader input = ready(player);
-            runOnUi(host.session::start);
+            runOnUi(() -> host.session.start(120));
             host.expect("START");
             receive(input, "BATTLE_START");
             send(player, "{\"type\":\"BATTLE_STATE\",\"hp\":270,\"status\":\"ALIVE\",\"score\":40}");
@@ -247,17 +340,17 @@ public class BattleSessionTest {
             try (Socket client = server.accept()) {
                 BufferedReader input = reader(client);
                 assertEquals("PLAYER", receive(input, "JOIN").getString("role"));
-                send(client, "{\"type\":\"JOINED\",\"version\":2,\"name\":\"双人房\","
+                send(client, "{\"type\":\"JOINED\",\"version\":3,\"name\":\"双人房\","
                         + "\"role\":\"PLAYER\",\"difficulty\":\"HARD\",\"status\":\"WAITING\"}");
                 guest.expect("JOIN 双人房 HARD");
                 receive(input, "BATTLE_READY");
-                send(client, "{\"type\":\"BATTLE_START\"}");
+                send(client, "{\"type\":\"BATTLE_START\",\"duration\":120}");
                 guest.expect("START");
                 send(client, "{\"type\":\"BATTLE_STATE\",\"hp\":0,\"status\":\"DEAD\",\"score\":90}");
                 guest.expect("STATE 90 0");
                 runOnUi(() -> guest.session.update(new BattleState(100, 0)));
                 assertEquals(100, receive(input, "BATTLE_STATE").getInt("score"));
-                send(client, "{\"type\":\"BATTLE_RESULT\",\"host\":110,\"guest\":100}");
+                send(client, "{\"type\":\"BATTLE_RESULT\",\"reason\":\"BOTH_DEAD\",\"host\":110,\"guest\":100}");
                 guest.expect("ERROR INVALID_MESSAGE");
                 assertNull(input.readLine());
             }
@@ -313,7 +406,7 @@ public class BattleSessionTest {
 
     private Player start() throws Exception {
         Player guest = join();
-        runOnUi(host.session::start);
+        runOnUi(() -> host.session.start(120));
         host.expect("START");
         guest.expect("START");
         return guest;
@@ -324,7 +417,7 @@ public class BattleSessionTest {
         final BlockingQueue<String> events = new LinkedBlockingQueue<>();
 
         Player(boolean isHost) {
-            session = new BattleSession(isHost, ui, this);
+            session = new BattleSession(isHost, ui, this, () -> now);
             sessions.add(session);
         }
 
@@ -332,11 +425,21 @@ public class BattleSessionTest {
             events.add("JOIN " + name + " " + difficulty.name());
         }
         @Override public void onReady(boolean ready) { events.add("READY " + ready); }
-        @Override public void onBattleStart() { events.add("START"); }
+        BattleState finalFrame = BattleState.INITIAL;
+        int duration;
+
+        @Override public void onBattleStart(int seconds) {
+            duration = seconds;
+            events.add("START");
+        }
+        @Override public void onTimeChanged(int seconds) { events.add("TIME " + seconds); }
+        @Override public BattleState freezeGame() { return finalFrame; }
         @Override public void onOpponent(BattleState state) {
             events.add("STATE " + state.score() + " " + state.hp());
         }
-        @Override public void onResult(int mine, int opponent) { events.add("RESULT " + mine + " " + opponent); }
+        @Override public void onResult(BattleState mine, BattleState opponent, boolean timedOut) {
+            events.add((timedOut ? "TIME_UP " : "RESULT ") + mine.score() + " " + opponent.score());
+        }
         @Override public void onError(String code) { events.add("ERROR " + code); }
 
         void expect(String expected) throws InterruptedException {

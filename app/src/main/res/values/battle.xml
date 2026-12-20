@@ -9,8 +9,13 @@
     <string name="battle_ready">对手已就位</string>
     <string name="battle_start">开始对战</string>
     <string name="battle_wait_start">已加入，等待房主开始对战</string>
-    <string name="battle_rules">先结束的一方保留分数。双方都结束后，得分高的一方获胜。</string>
-    <string name="battle_countdown">对战即将开始</string>
+    <string name="battle_rules">阵亡后锁定得分。时间到或双方阵亡时，得分高者获胜，同分为平局。切到后台仍会计时。</string>
+    <string name="battle_duration">比赛时长</string>
+    <string name="battle_seconds">%1$d 秒</string>
+    <string name="battle_clock">%1$02d:%2$02d</string>
+    <string name="battle_time_up">时间到</string>
+    <string name="battle_both_dead">双方阵亡，提前结束</string>
+    <string name="battle_countdown">%1$d 秒对战即将开始</string>
     <string name="battle_number">%1$d</string>
     <string name="battle_mine">我方</string>
     <string name="battle_other">对手</string>
@@ -19,7 +24,7 @@
     <string name="battle_even">平分</string>
     <string name="battle_ahead">领先 %1$d</string>
     <string name="battle_behind">落后 %1$d</string>
-    <string name="battle_wait_score">等待对手结束</string>
+    <string name="battle_wait_score">等待对手阵亡或时间到</string>
     <string name="battle_locked">你的得分已锁定，对手还在游戏中。退出会中断本局对战。</string>
     <string name="battle_settling">正在核对双方得分…</string>
     <string name="battle_win">你赢了</string>

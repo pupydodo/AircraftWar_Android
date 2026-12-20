@@ -14,7 +14,7 @@ public final class LanDiscoveryModeTest {
     @Test
     public void roomListsAreSeparateEvenWithIdenticalNamesAndNoTxtRecord() {
         assertEquals("AW1-HARD-", SPECTATE.prefix(Difficulty.HARD));
-        assertEquals("AW2B-HARD-", BATTLE.prefix(Difficulty.HARD));
+        assertEquals("AW3B-HARD-", BATTLE.prefix(Difficulty.HARD));
         for (Difficulty difficulty : Difficulty.values()) {
             String name = "夜航-小队 (2)";
             String host = SPECTATE.prefix(difficulty) + name;
@@ -26,7 +26,7 @@ public final class LanDiscoveryModeTest {
                 assertNotNull(room);
                 assertEquals(name, room.name());
                 assertEquals(difficulty, room.difficulty());
-                assertEquals(mode == BATTLE ? 2 : 1, room.version());
+                assertEquals(mode == BATTLE ? 3 : 1, room.version());
             }
         }
     }
@@ -36,7 +36,7 @@ public final class LanDiscoveryModeTest {
         for (var mode : LanDiscovery.Mode.values()) {
             assertNull(mode.parse(null, null));
             assertNull(mode.parse("AW2-HARD-房间", null));
-            assertNull(mode.parse("AW1B-HARD-房间", null));
+            assertNull(mode.parse("AW2B-HARD-房间", null));
             assertNull(mode.parse(mode.prefix(Difficulty.EASY).replace("EASY", "UNKNOWN") + "房间", null));
             assertNull(mode.parse(mode.prefix(Difficulty.NORMAL) + "   ", null));
         }

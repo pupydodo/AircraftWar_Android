@@ -1,6 +1,6 @@
 # 飞机大战通信协议
 
-Android 客户端与独立 Java 服务端使用 UTF-8 JSON。已实现连接检查和在线排行榜。当前[局域网双人对战和观战](../LAN_PROTOCOL.md)由手机直接通信。Step 5 由房主手机通过 TCP 同步得分、HP 和存活状态，独立 Java 服务端仍只负责 HTTP 接口。
+Android 客户端与独立 Java 服务端使用 UTF-8 JSON。已实现连接检查和在线排行榜。当前[局域网双人对战和观战](../LAN_PROTOCOL.md)由手机直接通信。Step 5–6 由房主手机通过 TCP 同步得分、HP 和存活状态，并统一计时、核对最终成绩，独立 Java 服务端仍只负责 HTTP 接口。
 
 ## 连接检查（Step 1）
 

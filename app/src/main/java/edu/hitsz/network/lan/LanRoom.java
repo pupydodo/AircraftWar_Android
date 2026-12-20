@@ -23,7 +23,7 @@ import edu.hitsz.application.GameSnapshot;
 public final class LanRoom implements LanConnection.Listener, AutoCloseable {
     /** 观战与对战独立演进。发现、握手和回包使用同一个角色版本号。 */
     public enum Role {
-        SPECTATOR(1), PLAYER(2);
+        SPECTATOR(1), PLAYER(3);
 
         public final int version;
 

@@ -12,6 +12,8 @@ import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import org.json.JSONException;
@@ -45,6 +47,7 @@ final class HostRoom {
     private LanRoom room;
     private BattleSession battle;
     private Button startButton;
+    private int durationSeconds = 120;
     private boolean ready;
     private TextView status;
     private String name;
@@ -149,6 +152,30 @@ final class HostRoom {
         return text;
     }
 
+    int durationSeconds() {
+        return durationSeconds;
+    }
+
+    /** 房主在等待页选择时限，点击开始后通过 BATTLE_START 一次性通知客机。 */
+    private void addDurationOptions(LinearLayout content) {
+        content.addView(line(owner.getString(R.string.battle_duration), 16, SECONDARY_TEXT),
+                owner.block(14));
+        RadioGroup options = new RadioGroup(owner);
+        options.setOrientation(RadioGroup.HORIZONTAL);
+        for (int seconds : new int[]{60, 120, 180}) {
+            RadioButton option = new RadioButton(owner);
+            option.setId(android.view.View.generateViewId());
+            option.setText(owner.getString(R.string.battle_seconds, seconds));
+            option.setTextColor(FOREGROUND);
+            option.setOnClickListener(view -> durationSeconds = seconds);
+            options.addView(option, new RadioGroup.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            if (seconds == durationSeconds) {
+                options.check(option.getId());
+            }
+        }
+        content.addView(options, owner.block(4));
+    }
+
     private void showLobby(List<Inet4Address> addresses) {
         if (closed) {
             return;
@@ -181,6 +208,7 @@ final class HostRoom {
         if (battle == null) {
             updateViewers(viewers);
         } else {
+            addDurationOptions(content);
             setReady(ready);
         }
         content.addView(startButton, owner.block(20));

@@ -105,6 +105,12 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         battleListener = listener;
     }
 
+    /** 主线程到时停机。release 等渲染线程退出并清除待处理回调后，才能安全读取最后一帧。 */
+    BattleState freezeBattle() {
+        release();
+        return new BattleState(game.getScore(), game.getHero().getHp());
+    }
+
     public void release() {
         if (released) {
             return;
