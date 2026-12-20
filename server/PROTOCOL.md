@@ -1,6 +1,6 @@
 # 飞机大战通信协议
 
-Android 客户端与独立 Java 服务端使用 UTF-8 JSON。已实现连接检查和在线排行榜。当前[局域网双人对战和观战](../LAN_PROTOCOL.md)由手机直接通信。文末的服务端限时竞技仍是独立的后续计划。
+Android 客户端与独立 Java 服务端使用 UTF-8 JSON。已实现连接检查和在线排行榜。当前[局域网双人对战和观战](../LAN_PROTOCOL.md)由手机直接通信。Step 5 由房主手机通过 TCP 同步得分、HP 和存活状态，独立 Java 服务端仍只负责 HTTP 接口。
 
 ## 连接检查（Step 1）
 
@@ -35,7 +35,7 @@ Android 客户端与独立 Java 服务端使用 UTF-8 JSON。已实现连接检�
 {"id":1,"playerName":"小明","difficulty":"EASY","score":980,"duration":72,"createdAt":1797412563346}
 ```
 
-## 双人限时竞技（计划 Step 4–9）
+## 原 WebSocket 设计（未启用，供对照）
 
 模拟器连接 `ws://10.0.2.2:18085/ws/battle`。每条 WebSocket 文本消息携带一个 JSON 对象，以 `type` 区分用途。服务端通过连接识别玩家。
 

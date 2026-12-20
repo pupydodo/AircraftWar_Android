@@ -14,7 +14,6 @@ import android.view.ViewConfiguration;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
-import java.util.function.IntConsumer;
 
 import edu.hitsz.aircraftwar.R;
 import edu.hitsz.application.GameRenderer.Viewport;
@@ -39,8 +38,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final GameRenderer renderer;
     private volatile Consumer<GameSnapshot> onFrame;
-    private IntConsumer scoreListener;
-    private int reportedScore;
+    private Consumer<BattleState> battleListener;
+    private BattleState lastReported;
     private int streamTicks;
     private long snapshotSeq;
     private final Queue<DragDelta> pendingDrags = new ConcurrentLinkedQueue<>();
@@ -101,9 +100,9 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         onFrame = null;
     }
 
-    /** 对战开始前设置。只投递发生过变化的分数，阵亡帧由结束回调一次性上报。 */
-    void setScoreListener(IntConsumer listener) {
-        scoreListener = listener;
+    /** 对战开始前设置。投递首帧及分数或血量发生变化的帧，阵亡帧由结束回调一次性上报。 */
+    void setBattleListener(Consumer<BattleState> listener) {
+        battleListener = listener;
     }
 
     public void release() {
@@ -171,6 +170,22 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
         }
     }
 
+    /** 游戏线程只复制两个数值，主线程不直接读取正在变化的 Game 或英雄机。 */
+    private void reportBattleState() {
+        int score = game.getScore();
+        int hp = game.getHero().getHp();
+        if (lastReported != null && lastReported.score() == score && lastReported.hp() == hp) {
+            return;
+        }
+        BattleState state = new BattleState(score, hp);
+        lastReported = state;
+        ui.post(() -> {
+            if (!released) {
+                battleListener.accept(state);
+            }
+        });
+    }
+
     /** 在游戏线程中逐帧处理输入、推进对局并绘制画面。英雄机阵亡时，将最终得分交给主线程上的结束回调。 */
     @Override
     public void run() {
@@ -194,14 +209,8 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             if (capture != null && (streamTicks++ % SNAPSHOT_INTERVAL == 0 || gameOver)) {
                 capture.accept(GameSnapshot.capture(++snapshotSeq, backgroundOffset, game));
             }
-            if (!gameOver && scoreListener != null && reportedScore != game.getScore()) {
-                int score = game.getScore();
-                reportedScore = score;
-                ui.post(() -> {
-                    if (!released) {
-                        scoreListener.accept(score);
-                    }
-                });
+            if (!gameOver && battleListener != null) {
+                reportBattleState();
             }
 
             if (gameOver) {
@@ -247,7 +256,7 @@ public final class BaseGame extends SurfaceView implements SurfaceHolder.Callbac
             return;
         }
         try {
-            renderer.draw(canvas, frameViewport, game, backgroundOffset, scoreListener != null);
+            renderer.draw(canvas, frameViewport, game, backgroundOffset, battleListener != null);
         } finally {
             holder.unlockCanvasAndPost(canvas);
         }

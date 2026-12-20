@@ -17,7 +17,7 @@ import edu.hitsz.aircraftwar.R;
 import edu.hitsz.network.lan.BattleSession;
 import edu.hitsz.network.lan.LanDiscovery;
 
-/** 两台设备各跑一局 BaseGame，只有变动的得分和开局、结束信号经过连接。 */
+/** 两台设备各跑一局 BaseGame，只交换玩家状态和对战控制消息。 */
 public final class BattleActivity extends AircraftWarActivity implements BattleSession.Listener {
     private static final int RIVAL = 0xFFFFC58C;
     private static final int COUNTDOWN_MS = 3000;
@@ -34,12 +34,12 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
     private RoomBrowser browser;
     private BattleSession session;
     private BaseGame game;
-    private int mine;
-    private int opponent;
-    private boolean opponentDone;
+    private BattleState mine = BattleState.INITIAL;
+    private BattleState opponent = BattleState.INITIAL;
     private TextView myScore;
     private TextView otherScore;
-    private TextView otherLabel;
+    private TextView myHealth;
+    private TextView otherHealth;
     private TextView difference;
     private boolean settled;
 
@@ -73,8 +73,8 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
         if (settled) {
             state.putBoolean("settled", true);
             state.putString("difficulty", difficulty.name());
-            state.putInt("mine", mine);
-            state.putInt("opponent", opponent);
+            state.putInt("mine", mine.score());
+            state.putInt("opponent", opponent.score());
         }
     }
 
@@ -130,10 +130,10 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
         page.addView(count, block(10));
         page.addView(line(getString(R.string.battle_rules), 16, SECONDARY_TEXT), block(16));
         game = new BaseGame(this, difficulty, sound, (score, seconds) -> finished(score));
-        game.setScoreListener(score -> {
-            mine = score;
+        game.setBattleListener(state -> {
+            mine = state;
             updateScores();
-            session.score(score);
+            session.update(state);
         });
         game.setKeepScreenOn(true);
         tickCountdown();
@@ -159,32 +159,31 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
         }
     }
 
-    @Override public void onOpponent(int score, boolean finished) {
-        opponent = score;
-        opponentDone = finished;
+    @Override public void onOpponent(BattleState state) {
+        opponent = state;
         updateScores();
     }
 
     private void finished(int score) {
         playing = false;
-        mine = score;
+        mine = new BattleState(score, 0);
         LinearLayout page = page();
-        page.addView(line(getString(opponentDone ? R.string.battle_settling : R.string.battle_wait_score),
+        page.addView(line(getString(opponent.dead() ? R.string.battle_settling : R.string.battle_wait_score),
                 25, FOREGROUND), block(0));
         page.addView(scoreboard(), block(24));
-        if (!opponentDone) {
+        if (!opponent.dead()) {
             page.addView(line(getString(R.string.battle_locked), 16, SECONDARY_TEXT), block(16));
         }
         page.addView(button(R.string.battle_leave, false, this::finish), block(20));
-        // 房主若最后阵亡，finish 会同步回调 onResult，必须让结算页成为最后呈现的页面。
-        session.finish(score);
+        // 房主若最后阵亡，update 会同步回调 onResult，必须让结算页成为最后呈现的页面。
+        session.update(mine);
     }
 
     @Override public void onResult(int mine, int opponent) {
         disconnect();
         settled = true;
-        this.mine = mine;
-        this.opponent = opponent;
+        this.mine = new BattleState(mine, 0);
+        this.opponent = new BattleState(opponent, 0);
         LinearLayout page = page();
         int outcome = mine == opponent ? R.string.battle_draw
                 : mine > opponent ? R.string.battle_win : R.string.battle_lose;
@@ -242,21 +241,23 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
         bar.setPadding(dp(4), dp(6), dp(4), dp(6));
         myScore = line("", 24, ACCENT);
         otherScore = line("", 24, RIVAL);
-        otherLabel = line("", 14, SECONDARY_TEXT);
+        myHealth = line("", 13, ACCENT);
+        otherHealth = line("", 13, RIVAL);
         difference = line("", 15, FOREGROUND);
-        bar.addView(column(line(getString(R.string.battle_mine), 14, SECONDARY_TEXT), myScore),
+        bar.addView(column(line(getString(R.string.battle_mine), 14, SECONDARY_TEXT), myScore, myHealth),
                 new LinearLayout.LayoutParams(0, WRAP, 1));
         bar.addView(difference, new LinearLayout.LayoutParams(0, WRAP, 1));
-        bar.addView(column(otherLabel, otherScore), new LinearLayout.LayoutParams(0, WRAP, 1));
+        bar.addView(column(line(getString(R.string.battle_other), 14, SECONDARY_TEXT), otherScore, otherHealth), new LinearLayout.LayoutParams(0, WRAP, 1));
         updateScores();
         return bar;
     }
 
-    private LinearLayout column(TextView label, TextView score) {
+    private LinearLayout column(TextView label, TextView score, TextView health) {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(label, block(0));
         column.addView(score, block(0));
+        column.addView(health, block(0));
         return column;
     }
 
@@ -264,12 +265,17 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
         if (myScore == null) {
             return;
         }
-        myScore.setText(getString(R.string.battle_number, mine));
-        otherScore.setText(getString(R.string.battle_number, opponent));
-        otherLabel.setText(opponentDone && !settled ? R.string.battle_other_done : R.string.battle_other);
-        difference.setText(mine == opponent ? getString(R.string.battle_even)
-                : getString(mine > opponent ? R.string.battle_ahead : R.string.battle_behind,
-                        Math.abs(mine - opponent)));
+        myScore.setText(getString(R.string.battle_number, mine.score()));
+        otherScore.setText(getString(R.string.battle_number, opponent.score()));
+        myHealth.setText(healthText(mine));
+        otherHealth.setText(healthText(opponent));
+        int gap = mine.score() - opponent.score();
+        difference.setText(gap == 0 ? getString(R.string.battle_even)
+                : getString(gap > 0 ? R.string.battle_ahead : R.string.battle_behind, Math.abs(gap)));
+    }
+
+    private String healthText(BattleState state) {
+        return getString(state.dead() ? R.string.battle_dead : R.string.battle_alive, state.hp());
     }
 
     @Override protected void onStart() {
@@ -334,8 +340,8 @@ public final class BattleActivity extends AircraftWarActivity implements BattleS
             game.release();
             game = null;
         }
-        mine = opponent = 0;
-        playing = opponentDone = settled = false;
-        myScore = otherScore = otherLabel = difference = null;
+        mine = opponent = BattleState.INITIAL;
+        playing = settled = false;
+        myScore = otherScore = myHealth = otherHealth = difference = null;
     }
 }

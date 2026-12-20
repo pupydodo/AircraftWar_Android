@@ -13,6 +13,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import edu.hitsz.application.BattleState;
 import edu.hitsz.application.Difficulty;
 
 import static org.junit.Assert.assertEquals;
@@ -34,16 +35,16 @@ public class LanBattleTest {
             host.expect("START");
             guest.expect("START");
             instrumentation.runOnMainSync(() -> {
-                host.session.score(10);
-                guest.session.score(20);
-                host.session.finish(30);
-                guest.session.finish(40);
+                host.session.update(new BattleState(10, 270));
+                guest.session.update(new BattleState(20, 270));
+                host.session.update(new BattleState(30, 0));
+                guest.session.update(new BattleState(40, 0));
             });
-            host.expect("SCORE 20");
-            host.expect("FINISH 40");
+            host.expect("STATE 20 270");
+            host.expect("STATE 40 0");
             host.expect("RESULT 30 40");
-            guest.expect("SCORE 10");
-            guest.expect("FINISH 30");
+            guest.expect("STATE 10 270");
+            guest.expect("STATE 30 0");
             guest.expect("RESULT 40 30");
         } finally {
             instrumentation.runOnMainSync(() -> {
@@ -75,8 +76,8 @@ public class LanBattleTest {
         }
         @Override public void onReady(boolean ready) { record("READY " + ready); }
         @Override public void onBattleStart() { record("START"); }
-        @Override public void onOpponent(int score, boolean finished) {
-            record((finished ? "FINISH " : "SCORE ") + score);
+        @Override public void onOpponent(BattleState state) {
+            record("STATE " + state.score() + " " + state.hp());
         }
         @Override public void onResult(int mine, int opponent) { record("RESULT " + mine + " " + opponent); }
         @Override public void onError(String code) { record("ERROR " + code); }

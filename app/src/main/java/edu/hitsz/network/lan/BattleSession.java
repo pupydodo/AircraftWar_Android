@@ -10,7 +10,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+import edu.hitsz.application.BattleState;
 import edu.hitsz.application.Difficulty;
+import edu.hitsz.application.Game;
 
 /**
  * 每端每局一个会话。连接线程只投递事件，所有状态变更、公开操作和界面回调
@@ -21,7 +23,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
         void onJoined(String name, Difficulty difficulty);
         void onReady(boolean ready);
         void onBattleStart();
-        void onOpponent(int score, boolean finished);
+        void onOpponent(BattleState state);
         void onResult(int mine, int opponent);
         void onError(String code);
     }
@@ -35,10 +37,9 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     private ScheduledFuture<?> deadline;
     private Phase phase = Phase.LOBBY;
     private LanConnection peer;
-    private int mine;
-    private int opponent;
-    private boolean myDone;
-    private boolean opponentDone;
+    private BattleState mine;
+    private BattleState opponent;
+    private ScheduledFuture<?> refresh;
 
     public BattleSession(boolean host, Executor events, Listener listener) {
         this.host = host;
@@ -130,15 +131,14 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
             listener.onBattleStart();
         } else if (phase == Phase.PLAYING) {
             switch (type) {
-                case "BATTLE_SCORE" -> updateOpponent(message, false);
-                case "BATTLE_FINISH" -> updateOpponent(message, true);
+                case "BATTLE_STATE" -> updateOpponent(message);
                 case "BATTLE_RESULT" -> {
                     // 只接受房主发出的、和双方已经锁定的成绩完全一致的结算。
-                    if (!host && myDone && opponentDone
-                            && Integer.valueOf(mine).equals(message.opt("guest"))
-                            && Integer.valueOf(opponent).equals(message.opt("host"))) {
+                    if (!host && bothDead()
+                            && Integer.valueOf(mine.score()).equals(message.opt("guest"))
+                            && Integer.valueOf(opponent.score()).equals(message.opt("host"))) {
                         close();
-                        listener.onResult(mine, opponent);
+                        listener.onResult(mine.score(), opponent.score());
                     } else {
                         invalid();
                     }
@@ -151,7 +151,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     }
 
     private void welcome(JSONObject message) {
-        if (!Integer.valueOf(LanRoom.VERSION).equals(message.opt("version"))) {
+        if (!Integer.valueOf(LanRoom.Role.PLAYER.version).equals(message.opt("version"))) {
             fail("VERSION_MISMATCH");
             return;
         }
@@ -182,49 +182,73 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
         }
     }
 
-    /** 只发送变化后的累计分数，不传送生命值、画面或输入。 */
-    public void score(int value) {
-        if (phase == Phase.PLAYING && !myDone && value > mine) {
-            mine = value;
-            peer.send(scoreMessage("BATTLE_SCORE", value));
+    /** 主线程接收首帧和变化帧。阵亡帧包含最终得分，之后忽略迟到的游戏回调。 */
+    public void update(BattleState state) {
+        if (phase != Phase.PLAYING || (mine != null && (mine.dead() || state.score() < mine.score()))) {
+            return;
+        }
+        if (state.equals(mine)) {
+            return;
+        }
+        mine = state;
+        sendState();
+        if (mine.dead()) {
+            cancelRefresh();
+            settle();
+        } else if (refresh == null) {
+            // 定时线程只投递任务，在串行执行器中读取最新状态，避免旧帧覆盖新帧。
+            refresh = timer.scheduleWithFixedDelay(() -> events.execute(() -> {
+                if (phase == Phase.PLAYING && !mine.dead()) {
+                    sendState();
+                }
+            }), 1, 1, TimeUnit.SECONDS);
         }
     }
 
-    public void finish(int value) {
-        if (phase == Phase.PLAYING && !myDone && value >= mine) {
-            mine = value;
-            myDone = true;
-            peer.send(scoreMessage("BATTLE_FINISH", value));
+    private void sendState() {
+        peer.send(new JSONObject(Map.of("type", "BATTLE_STATE", "score", mine.score(),
+                "hp", mine.hp(), "status", mine.dead() ? "DEAD" : "ALIVE")).toString());
+    }
+
+    private void cancelRefresh() {
+        if (refresh != null) {
+            refresh.cancel(false);
+            refresh = null;
+        }
+    }
+
+    /** 只允许分数持平或增加。回血合法，但阵亡是终态，不能复活或改分。 */
+    private void updateOpponent(JSONObject message) {
+        if (!(message.opt("score") instanceof Integer score) || score < 0
+                || !(message.opt("hp") instanceof Integer hp) || hp < 0 || hp > Game.HERO_MAX_HP
+                || !(hp == 0 ? "DEAD" : "ALIVE").equals(message.opt("status"))
+                || (opponent != null && (opponent.dead() || score < opponent.score()))) {
+            invalid();
+            return;
+        }
+        BattleState state = new BattleState(score, hp);
+        if (!state.equals(opponent)) {
+            opponent = state;
+            listener.onOpponent(state);
             settle();
         }
     }
 
-    private static String scoreMessage(String type, int score) {
-        return new JSONObject(Map.of("type", type, "score", score)).toString();
-    }
-
-    private void updateOpponent(JSONObject message, boolean done) {
-        if (opponentDone || !(message.opt("score") instanceof Integer value) || value < opponent) {
-            invalid();
-            return;
-        }
-        opponent = value;
-        opponentDone = done;
-        listener.onOpponent(opponent, opponentDone);
-        settle();
+    private boolean bothDead() {
+        return mine != null && mine.dead() && opponent != null && opponent.dead();
     }
 
     private void settle() {
-        if (phase != Phase.PLAYING || !myDone || !opponentDone) {
+        if (phase != Phase.PLAYING || !bothDead()) {
             return;
         }
         if (host) {
             // finish 保证最后的分数和结果按序写完。随后关闭房间不会清空这个队列。
             peer.finish(new JSONObject(Map.of("type", "BATTLE_RESULT",
-                    "host", mine, "guest", opponent)).toString());
+                    "host", mine.score(), "guest", opponent.score())).toString());
             peer = null;
             close();
-            listener.onResult(mine, opponent);
+            listener.onResult(mine.score(), opponent.score());
         } else {
             expectReply(peer);
         }
@@ -234,7 +258,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     private void expectReply(LanConnection connection) {
         cancelDeadline();
         deadline = timer.schedule(() -> events.execute(() -> {
-            if (peer == connection && (phase == Phase.LOBBY || (myDone && opponentDone))) {
+            if (peer == connection && (phase == Phase.LOBBY || bothDead())) {
                 connection.close();
             }
         }), 10, TimeUnit.SECONDS);
@@ -265,6 +289,7 @@ public final class BattleSession implements LanRoom.BattleHandler, LanConnection
     @Override public void close() {
         phase = Phase.CLOSED;
         cancelDeadline();
+        cancelRefresh();
         timer.shutdownNow();
         if (peer != null) {
             peer.close();

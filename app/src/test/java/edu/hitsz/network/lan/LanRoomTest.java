@@ -166,7 +166,7 @@ public class LanRoomTest {
 
         void welcome(String status, LanRoom.Role role) throws IOException, JSONException {
             JSONObject hello = receive("JOINED");
-            assertEquals(LanRoom.VERSION, hello.getInt("version"));
+            assertEquals(role.version, hello.getInt("version"));
             assertEquals("一号房间", hello.getString("name"));
             assertEquals("HARD", hello.getString("difficulty"));
             assertEquals(status, hello.getString("status"));

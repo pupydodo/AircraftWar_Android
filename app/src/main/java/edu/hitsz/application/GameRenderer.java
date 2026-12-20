@@ -58,11 +58,11 @@ final class GameRenderer {
         draw(canvas, viewport, game, backgroundOffset, false);
     }
 
-    void draw(Canvas canvas, Viewport viewport, Game game, int backgroundOffset, boolean scoreInHeader) {
+    void draw(Canvas canvas, Viewport viewport, Game game, int backgroundOffset, boolean statsInHeader) {
         begin(canvas, viewport, backgroundOffset);
         GameSnapshot.inDrawingOrder(game, object -> drawObject(canvas, object.getSprite(),
                 object.getLocationX(), object.getLocationY()));
-        finish(canvas, game.getScore(), game.getHero().getHp(), scoreInHeader);
+        finish(canvas, game.getScore(), game.getHero().getHp(), statsInHeader);
     }
 
     void draw(Canvas canvas, Viewport viewport, GameSnapshot frame) {
@@ -83,11 +83,11 @@ final class GameRenderer {
         drawBackground(canvas, backgroundOffset);
     }
 
-    private void finish(Canvas canvas, int score, int hp, boolean scoreInHeader) {
-        if (!scoreInHeader) {
+    private void finish(Canvas canvas, int score, int hp, boolean statsInHeader) {
+        if (!statsInHeader) {
             canvas.drawText(resources.getString(R.string.game_hud_score, score), 14, 31, hudPaint);
+            canvas.drawText(resources.getString(R.string.game_hud_life, hp), 14, 60, hudPaint);
         }
-        canvas.drawText(resources.getString(R.string.game_hud_life, hp), 14, scoreInHeader ? 31 : 60, hudPaint);
         canvas.restore();
     }
 

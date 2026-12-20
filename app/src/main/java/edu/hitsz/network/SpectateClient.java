@@ -88,7 +88,7 @@ public final class SpectateClient implements LanConnection.Listener, AutoCloseab
     private void acceptRoom(JSONObject message) throws JSONException {
         if (!"JOINED".equals(message.getString("type"))
                 || !LanRoom.Role.SPECTATOR.name().equals(message.getString("role"))
-                || message.getInt("version") != LanRoom.VERSION) {
+                || message.getInt("version") != LanRoom.Role.SPECTATOR.version) {
             fail("VERSION_MISMATCH");
             return;
         }

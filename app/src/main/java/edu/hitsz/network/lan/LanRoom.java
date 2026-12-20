@@ -21,8 +21,16 @@ import edu.hitsz.application.GameSnapshot;
 
 /** 每局由房主手机持有一个房间。所有角色共用连接和握手，画面只发给观众。 */
 public final class LanRoom implements LanConnection.Listener, AutoCloseable {
-    public static final int VERSION = 1;
-    public enum Role { SPECTATOR, PLAYER }
+    /** 观战与对战独立演进。发现、握手和回包使用同一个角色版本号。 */
+    public enum Role {
+        SPECTATOR(1), PLAYER(2);
+
+        public final int version;
+
+        Role(int version) {
+            this.version = version;
+        }
+    }
 
     /**
      * 第二名玩家席位。传 null 时房间只接受观战。
@@ -87,7 +95,7 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
     }
 
     public static String join(Role role) {
-        return new JSONObject(Map.of("type", "JOIN", "version", VERSION, "role", role.name())).toString();
+        return new JSONObject(Map.of("type", "JOIN", "version", role.version, "role", role.name())).toString();
     }
 
     @Override
@@ -139,38 +147,41 @@ public final class LanRoom implements LanConnection.Listener, AutoCloseable {
             reject(peer, "INVALID_MESSAGE");
             return;
         }
-        if (!Integer.valueOf(VERSION).equals(request.opt("version"))) {
+        String role = request.optString("role");
+        if (!Role.PLAYER.name().equals(role) && !Role.SPECTATOR.name().equals(role)) {
+            reject(peer, "INVALID_ROLE");
+            return;
+        }
+        Role requested = Role.valueOf(role);
+        if (!Integer.valueOf(requested.version).equals(request.opt("version"))) {
             reject(peer, "VERSION_MISMATCH");
             return;
         }
-        String role = request.optString("role");
-        if (Role.SPECTATOR.name().equals(role)) {
+        if (requested == Role.SPECTATOR) {
             if (battleOnly) {
                 reject(peer, "BATTLE_ONLY");
                 return;
             }
             viewers.add(peer);
-            peer.send(welcome(role));
+            peer.send(welcome(requested));
             if (latest != null) {
                 peer.sendFrame(latest);
             }
             onViewers.accept(viewers.size());
-        } else if (!Role.PLAYER.name().equals(role)) {
-            reject(peer, "INVALID_ROLE");
         } else if (battle == null) {
             reject(peer, "SPECTATE_ONLY");
         } else if (player != null) {
             reject(peer, "PLAYER_SLOT_TAKEN");
         } else {
             player = peer;
-            peer.send(welcome(role));
+            peer.send(welcome(requested));
             battle.onPlayerJoined(peer);
         }
     }
 
-    private String welcome(String role) {
+    private String welcome(Role role) {
         String status = paused ? "PAUSED" : latest == null ? "WAITING" : "LIVE";
-        return new JSONObject(Map.of("type", "JOINED", "version", VERSION, "role", role,
+        return new JSONObject(Map.of("type", "JOINED", "version", role.version, "role", role.name(),
                 "name", name, "difficulty", difficulty.name(), "status", status)).toString();
     }
 

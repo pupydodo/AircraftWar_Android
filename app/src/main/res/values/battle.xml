@@ -14,7 +14,8 @@
     <string name="battle_number">%1$d</string>
     <string name="battle_mine">我方</string>
     <string name="battle_other">对手</string>
-    <string name="battle_other_done">对手已结束</string>
+    <string name="battle_alive">HP %1$d · 存活</string>
+    <string name="battle_dead">HP %1$d · 阵亡</string>
     <string name="battle_even">平分</string>
     <string name="battle_ahead">领先 %1$d</string>
     <string name="battle_behind">落后 %1$d</string>

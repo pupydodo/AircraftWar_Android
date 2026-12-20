@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 
 /** Owns one game session. The caller runs ticks, input, and rendering on the same thread. */
 public abstract class Game {
+    public static final int HERO_MAX_HP = 300;
     public static final int WIDTH = 512;
     public static final int HEIGHT = 768;
     public static final int TICK_MILLIS = 40;
@@ -39,7 +40,7 @@ public abstract class Game {
     public enum Sound { HIT, SUPPLY, BOMB }
 
     private final HeroAircraft hero = new HeroAircraft(
-            WIDTH / 2, HEIGHT - Sprite.HERO.getHeight(), 0, 0, 300);
+            WIDTH / 2, HEIGHT - Sprite.HERO.getHeight(), 0, 0, HERO_MAX_HP);
     private final List<AbstractAircraft> enemies = new ArrayList<>();
     private final List<BaseBullet> heroBullets = new ArrayList<>();
     private final List<BaseBullet> enemyBullets = new ArrayList<>();

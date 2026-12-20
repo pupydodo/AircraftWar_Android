@@ -28,12 +28,15 @@ public final class LanDiscovery implements AutoCloseable {
 
     /** 发现时可能读不到 TXT，在实例名前缀中区分房间用途，保留原观战房名称。 */
     public enum Mode {
-        SPECTATE(""), BATTLE("B");
+        SPECTATE(LanRoom.Role.SPECTATOR, ""), BATTLE(LanRoom.Role.PLAYER, "B");
 
         private final String tag;
 
-        Mode(String suffix) {
-            tag = "AW" + LanRoom.VERSION + suffix;
+        private final int version;
+
+        Mode(LanRoom.Role role, String suffix) {
+            version = role.version;
+            tag = "AW" + version + suffix;
         }
 
         String prefix(Difficulty difficulty) {
@@ -49,7 +52,7 @@ public final class LanDiscovery implements AutoCloseable {
                 return null;
             }
             try {
-                return new Room(parts[2], Difficulty.valueOf(parts[1]), LanRoom.VERSION, network);
+                return new Room(parts[2], Difficulty.valueOf(parts[1]), version, network);
             } catch (IllegalArgumentException unknownMode) {
                 return null;
             }
@@ -94,7 +97,7 @@ public final class LanDiscovery implements AutoCloseable {
         NsdServiceInfo service = new NsdServiceInfo();
         service.setServiceName(prefix + displayName(roomName));
         service.setServiceType(TYPE);
-        service.setAttribute("v", String.valueOf(LanRoom.VERSION));
+        service.setAttribute("v", String.valueOf(mode.version));
         service.setAttribute("difficulty", difficulty.name());
         service.setPort(port);
         registration = new NsdManager.RegistrationListener() {
