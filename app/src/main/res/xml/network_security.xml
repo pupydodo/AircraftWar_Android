@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- 仅允许模拟器通过此地址访问电脑上的实验服务器，其他地址仍要求 HTTPS。 -->
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
+    <!-- Android 不支持在此声明动态 IPv4 网段。在线榜由 ServerAddress 限制目标，
+         GameServer 禁用代理及重定向。只在可信局域网使用明文 HTTP。 -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

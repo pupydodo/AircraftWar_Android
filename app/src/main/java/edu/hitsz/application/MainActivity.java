@@ -8,7 +8,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -17,10 +16,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
-import edu.hitsz.aircraftwar.BuildConfig;
 import edu.hitsz.aircraftwar.R;
-import edu.hitsz.network.GameServer;
-import okhttp3.Call;
 
 public final class MainActivity extends AircraftWarActivity {
     private static final String MODE = "difficulty";
@@ -31,7 +27,6 @@ public final class MainActivity extends AircraftWarActivity {
     private boolean soundEnabled;
     private boolean scoresOpen;
     private Runnable unregisterBackCallback;
-    private Call healthCheck;
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -55,7 +50,6 @@ public final class MainActivity extends AircraftWarActivity {
 
     @Override
     protected void onDestroy() {
-        cancelHealthCheck();
         clearScoreBackCallback();
         super.onDestroy();
     }
@@ -129,30 +123,8 @@ public final class MainActivity extends AircraftWarActivity {
         content.addView(rooms, block(6));
         content.addView(button(R.string.leaderboard, false, this::showScores), block(6));
 
-        if (BuildConfig.DEBUG) {
-            Button checkButton = button(R.string.check_server, false);
-            checkButton.setOnClickListener(view -> withServerPermission(
-                    () -> checkServer(checkButton),
-                    () -> checkButton.setText(R.string.server_permission_denied)));
-            content.addView(checkButton, block(6));
-        }
-    }
-
-    private void checkServer(Button check) {
-        check.setEnabled(false);
-        check.setText(R.string.checking_server);
-        healthCheck = GameServer.checkHealth(healthy -> {
-            healthCheck = null;
-            check.setEnabled(true);
-            check.setText(healthy ? R.string.server_ok : R.string.server_unavailable);
-        });
-    }
-
-    private void cancelHealthCheck() {
-        if (healthCheck != null) {
-            healthCheck.cancel();
-            healthCheck = null;
-        }
+        content.addView(button(R.string.server_settings, false,
+                () -> startActivity(new Intent(this, ServerSettingsActivity.class))), block(6));
     }
 
     /** 打开独立的游戏页，并传入菜单选中的难度和音效设置。 */
@@ -166,7 +138,6 @@ public final class MainActivity extends AircraftWarActivity {
     }
 
     private void showScores() {
-        cancelHealthCheck();
         scoresOpen = true;
         LinearLayout content = createPageContent();
         addHeading(content, R.string.leaderboard, 34);

@@ -1,5 +1,7 @@
 package edu.hitsz.network;
 
+import android.content.Context;
+import android.net.Network;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -9,6 +11,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +20,7 @@ import java.util.function.Consumer;
 
 import edu.hitsz.application.Difficulty;
 import edu.hitsz.application.ScoreEntry;
+import edu.hitsz.network.lan.LanAddresses;
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.MediaType;
@@ -27,19 +31,48 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 public final class GameServer {
-    private static final String BASE_URL = "http://10.0.2.2:18085";
+    private static final String SETTINGS = "settings";
+    private static final String ADDRESS = "leaderboardAddress";
+    private final String baseUrl;
+    private final OkHttpClient client;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+            // 局域网地址已经校验，禁止代理和重定向把明文请求转发到其他主机。
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
             // 分别设置超时，保证超时走失败回调，只有页面主动取消时才跳过回调。
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .writeTimeout(5, TimeUnit.SECONDS)
             .build();
 
-    private GameServer() {}
+    /** 为一次操作固定服务器和网络。无互联网的 Wi-Fi 也可通过直连路由访问电脑。 */
+    public GameServer(Context context, ServerAddress target) {
+        baseUrl = "http://" + target;
+        Network route = LanAddresses.networkFor(context, target.address());
+        client = route == null ? CLIENT : CLIENT.newBuilder().socketFactory(route.getSocketFactory()).build();
+    }
 
-    public static Call checkHealth(Consumer<Boolean> onResult) {
-        Request request = new Request.Builder().url(BASE_URL + "/api/health").build();
+    public static ServerAddress savedAddress(Context context) {
+        String value = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+                .getString(ADDRESS, ServerAddress.EMULATOR);
+        return ServerAddress.parse(value);
+    }
+
+    public static void saveAddress(Context context, ServerAddress target) {
+        context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+                .edit().putString(ADDRESS, target.toString()).apply();
+    }
+
+    /** 查询和上传每次都读取本机已保存的地址，测试候选地址不会改变当前配置。 */
+    public static GameServer configured(Context context) {
+        return new GameServer(context, savedAddress(context));
+    }
+
+    public Call checkHealth(Consumer<Boolean> onResult) {
+        Request request = new Request.Builder().url(baseUrl + "/api/health").build();
         return execute(request, 200, body -> {
             JSONObject json = new JSONObject(body);
             return "aircraftwar".equals(json.optString("service"))
@@ -47,20 +80,20 @@ public final class GameServer {
         }, onResult, () -> onResult.accept(false));
     }
 
-    public static Call uploadScore(String name, Difficulty mode, int score, int duration,
+    public Call uploadScore(String name, Difficulty mode, int score, int duration,
                                    Runnable success, Runnable failure) {
         JSONObject json = new JSONObject(Map.of("playerName", name, "difficulty", mode.name(),
                 "score", score, "duration", duration));
-        Request request = new Request.Builder().url(BASE_URL + "/api/ranks")
+        Request request = new Request.Builder().url(baseUrl + "/api/ranks")
                 .post(RequestBody.create(json.toString(), MediaType.get("application/json")))
                 .build();
         return execute(request, 201, body -> readEntry(new JSONObject(body), mode),
                 entry -> success.run(), failure);
     }
 
-    public static Call loadScores(Difficulty mode, Consumer<List<ScoreEntry>> success, Runnable failure) {
+    public Call loadScores(Difficulty mode, Consumer<List<ScoreEntry>> success, Runnable failure) {
         Request request = new Request.Builder()
-                .url(BASE_URL + "/api/ranks?difficulty=" + mode.name()).build();
+                .url(baseUrl + "/api/ranks?difficulty=" + mode.name()).build();
         return execute(request, 200, body -> {
             JSONArray rows = new JSONArray(body);
             List<ScoreEntry> scores = new ArrayList<>();
@@ -84,9 +117,9 @@ public final class GameServer {
     }
 
     /** 子线程读取并解析响应，主线程交付结果。离开页面后不再更新旧界面。 */
-    private static <T> Call execute(Request request, int expectedCode, Parser<T> parser,
+    private <T> Call execute(Request request, int expectedCode, Parser<T> parser,
                                     Consumer<T> success, Runnable failure) {
-        Call call = CLIENT.newCall(request);
+        Call call = client.newCall(request);
         call.enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException error) {

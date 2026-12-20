@@ -230,7 +230,7 @@ public final class GameActivity extends AircraftWarActivity {
             return;
         }
         withServerPermission(() -> {
-            upload = GameServer.uploadScore(name, difficulty, resultScore, durationSeconds,
+            upload = GameServer.configured(this).uploadScore(name, difficulty, resultScore, durationSeconds,
                     () -> finishUpload(true), () -> finishUpload(false));
             updateActions();
         }, () -> Toast.makeText(this, R.string.server_permission_denied, Toast.LENGTH_LONG).show());

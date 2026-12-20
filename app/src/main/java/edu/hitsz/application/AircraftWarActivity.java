@@ -190,7 +190,7 @@ abstract class AircraftWarActivity extends Activity {
         if (onlineTab.isChecked()) {
             showStatus(R.string.loading_scores);
             refreshButton.setEnabled(false);
-            withServerPermission(() -> scoreQuery = GameServer.loadScores(scoreDifficulty,
+            withServerPermission(() -> scoreQuery = GameServer.configured(this).loadScores(scoreDifficulty,
                     this::displayScores, () -> showStatus(R.string.online_error)),
                     () -> showStatus(R.string.server_permission_denied));
             return;
