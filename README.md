@@ -18,6 +18,8 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。连接已启用调试�
 .\gradlew.bat :app:installDebug
 ```
 
+现场演示顺序、实测数据、复测命令和真机检查项见[实验五联调与验收](ACCEPTANCE.md)。
+
 ## 实验五 · 局域网双人对战
 
 两台手机安装相同版本的游戏，接入同一 Wi-Fi 或手机热点，首次提示时允许本地网络访问。对战由房主手机提供连接，无需启动电脑上的服务。
